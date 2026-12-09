@@ -69,6 +69,7 @@ func isTrailingSpace(dn string, i int) bool {
 var dnValuedAttributes = map[string]bool{
 	"member":       true,
 	"uniquemember": true,
+	"roleoccupant": true,
 }
 
 func IsDNValuedAttribute(attributeType string) bool {
