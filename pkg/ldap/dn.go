@@ -58,6 +58,23 @@ func isHexDigit(ch byte) bool {
 	return ch >= '0' && ch <= '9' || ch >= 'a' && ch <= 'f' || ch >= 'A' && ch <= 'F'
 }
 
+func isTrailingSpace(dn string, i int) bool {
+	j := i
+	for j < len(dn) && dn[j] == ' ' {
+		j++
+	}
+	return j == len(dn) || dn[j] == ',' || dn[j] == ';' || dn[j] == '+'
+}
+
+var dnValuedAttributes = map[string]bool{
+	"member":       true,
+	"uniquemember": true,
+}
+
+func IsDNValuedAttribute(attributeType string) bool {
+	return dnValuedAttributes[strings.ToLower(attributeType)]
+}
+
 func DefensiveEscapeDN(dn string) string {
 	var out strings.Builder
 	out.Grow(len(dn))
@@ -93,6 +110,12 @@ func DefensiveEscapeDN(dn string) string {
 		case inValue && ch == '#' && valueStart:
 			out.WriteByte(ch)
 			valueStart = false
+		case inValue && ch == ' ':
+			if valueStart || isTrailingSpace(dn, i) {
+				out.WriteByte(ch)
+			} else {
+				out.WriteString(`\20`)
+			}
 		case inValue && rfc4514ValueEscapes[ch] != "":
 			out.WriteString(rfc4514ValueEscapes[ch])
 			valueStart = false

@@ -413,12 +413,27 @@ func (c *Client) _ldapSearch(ctx context.Context,
 	return ret, nextPageToken, nil
 }
 
+func escapeDNValuedAttributeValues(attributeType string, vals []string) []string {
+	if !IsDNValuedAttribute(attributeType) {
+		return vals
+	}
+	escaped := make([]string, len(vals))
+	for i, val := range vals {
+		escaped[i] = DefensiveEscapeDN(val)
+	}
+	return escaped
+}
+
 func (c *Client) wireAddRequest(req *ldap.AddRequest) *ldap.AddRequest {
 	if !c.defensiveDNEscape {
 		return req
 	}
 	escaped := *req
 	escaped.DN = DefensiveEscapeDN(req.DN)
+	escaped.Attributes = make([]ldap.Attribute, len(req.Attributes))
+	for i, attr := range req.Attributes {
+		escaped.Attributes[i] = ldap.Attribute{Type: attr.Type, Vals: escapeDNValuedAttributeValues(attr.Type, attr.Vals)}
+	}
 	return &escaped
 }
 
@@ -428,6 +443,16 @@ func (c *Client) wireModifyRequest(req *ldap.ModifyRequest) *ldap.ModifyRequest 
 	}
 	escaped := *req
 	escaped.DN = DefensiveEscapeDN(req.DN)
+	escaped.Changes = make([]ldap.Change, len(req.Changes))
+	for i, change := range req.Changes {
+		escaped.Changes[i] = ldap.Change{
+			Operation: change.Operation,
+			Modification: ldap.PartialAttribute{
+				Type: change.Modification.Type,
+				Vals: escapeDNValuedAttributeValues(change.Modification.Type, change.Modification.Vals),
+			},
+		}
+	}
 	return &escaped
 }
 

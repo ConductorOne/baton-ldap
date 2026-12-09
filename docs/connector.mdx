@@ -146,9 +146,10 @@ Set `defensive-dn-escape` to send these DNs in escaped form:
 When you enable this option:
 
 - The connector escapes the special characters inside DN values as hex pairs. For example, `uid=a#001111,ou=people,dc=example,dc=com` becomes `uid=a\23001111,ou=people,dc=example,dc=com`.
-- The connector applies this to search base DNs and to add, modify, and delete requests.
+- The connector applies this to search base DNs and to add, modify, and delete requests. It also escapes the values of the `member` and `uniqueMember` attributes, because they hold DNs.
 - The escaped DN is valid RFC 4514. A parser decodes it to the same value as the original DN.
 - Values that are already escaped stay as they are. The connector does not escape them twice.
+- Spaces at the start or end of a value stay as they are, because a parser ignores them. The connector escapes only spaces inside a value.
 - The connector does not change the DN separators or the `=` between an attribute type and its value.
 - Resource IDs, DN matching, and caching are not affected. Only the DN that the connector sends to the server changes.
 

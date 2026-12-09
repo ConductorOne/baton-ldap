@@ -19,8 +19,10 @@ func TestDefensiveEscapeDN(t *testing.T) {
 		{"trailing hash", "cn=ab#,dc=example,dc=com", `cn=ab\23,dc=example,dc=com`},
 		{"leading hash hex string form", "cn=#0402,dc=example,dc=com", "cn=#0402,dc=example,dc=com"},
 		{"mid-value space", "cn=John Smith,dc=example,dc=com", `cn=John\20Smith,dc=example,dc=com`},
-		{"leading space", "cn= John,dc=example,dc=com", `cn=\20John,dc=example,dc=com`},
-		{"trailing space", "cn=John ,dc=example,dc=com", `cn=John\20,dc=example,dc=com`},
+		{"leading space kept", "cn= John,dc=example,dc=com", "cn= John,dc=example,dc=com"},
+		{"trailing space kept", "cn=John ,dc=example,dc=com", "cn=John ,dc=example,dc=com"},
+		{"trailing space at end kept", "cn=John ", "cn=John "},
+		{"leading, interior and trailing spaces", "cn= John  Smith ,dc=example,dc=com", `cn= John\20\20Smith ,dc=example,dc=com`},
 		{"equals inside value", "cn=a=b,dc=example,dc=com", `cn=a\3Db,dc=example,dc=com`},
 		{"angle brackets and quote", `cn=<a>"b",dc=example,dc=com`, `cn=\3Ca\3E\22b\22,dc=example,dc=com`},
 		{"dollar and at sign untouched", "uid=a$b@c.com,dc=example,dc=com", "uid=a$b@c.com,dc=example,dc=com"},
@@ -58,6 +60,9 @@ func TestDefensiveEscapeDNRoundTripsThroughParser(t *testing.T) {
 	inputs := []string{
 		"uid=a#001111,ou=people,dc=racf,dc=com",
 		"cn=John Smith,ou=x y,dc=example,dc=com",
+		"cn=John ,dc=example,dc=com",
+		"cn= John,dc=example,dc=com",
+		"cn= John  Smith ,dc=example,dc=com",
 		"cn=a=b,dc=example,dc=com",
 		`cn=Doe\, John #2,dc=example,dc=com`,
 		`cn=\ lead\ ,dc=example,dc=com`,
@@ -112,4 +117,30 @@ func TestClientWireRequestsDoNotMutateOriginal(t *testing.T) {
 	require.Equal(t, `uid=a\231,dc=example,dc=com`, on.wireDelRequest(del).DN)
 	require.Equal(t, dn, del.DN)
 	require.Equal(t, dn, off.wireDelRequest(del).DN)
+}
+
+func TestClientWireEscapesDNValuedAttributes(t *testing.T) {
+	const memberDN = "uid=a#1,ou=people,dc=example,dc=com"
+	const escapedMemberDN = `uid=a\231,ou=people,dc=example,dc=com`
+	on := &Client{defensiveDNEscape: true}
+	off := &Client{}
+
+	mod := ldap3.NewModifyRequest("cn=g,dc=example,dc=com", nil)
+	mod.Add("member", []string{memberDN})
+	mod.Delete("uniqueMember", []string{memberDN})
+	mod.Replace("memberUid", []string{"a#1"})
+	got := on.wireModifyRequest(mod)
+	require.Equal(t, []string{escapedMemberDN}, got.Changes[0].Modification.Vals)
+	require.Equal(t, []string{escapedMemberDN}, got.Changes[1].Modification.Vals)
+	require.Equal(t, []string{"a#1"}, got.Changes[2].Modification.Vals)
+	require.Equal(t, []string{memberDN}, mod.Changes[0].Modification.Vals)
+	require.Same(t, mod, off.wireModifyRequest(mod))
+
+	add := ldap3.NewAddRequest("cn=g,dc=example,dc=com", nil)
+	add.Attribute("member", []string{memberDN})
+	add.Attribute("description", []string{"a#1"})
+	gotAdd := on.wireAddRequest(add)
+	require.Equal(t, []string{escapedMemberDN}, gotAdd.Attributes[0].Vals)
+	require.Equal(t, []string{"a#1"}, gotAdd.Attributes[1].Vals)
+	require.Equal(t, []string{memberDN}, add.Attributes[0].Vals)
 }
