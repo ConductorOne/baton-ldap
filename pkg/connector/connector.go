@@ -168,14 +168,16 @@ func New(ctx context.Context, cf *config.Config) (*LDAP, error) {
 	l.Debug("creating new LDAP connector",
 		zap.Stringer("server_url", cf.ServerURL),
 		zap.Stringer("bind_dn", cf.BindDN),
-		zap.Bool("disable_operational_attrs", cf.DisableOperationalAttrs))
+		zap.Bool("disable_operational_attrs", cf.DisableOperationalAttrs),
+		zap.Bool("escape_dn_special_chars", cf.EscapeDNSpecialChars))
 
 	ldapClient, err := ldap.NewClient(ctx,
 		cf.ServerURL.String(),
 		cf.BindPassword,
 		cf.BindDN.String(),
 		cf.InsecureSkipVerify,
-		cf.Filter)
+		cf.Filter,
+		ldap.WithEscapeDNSpecialChars(cf.EscapeDNSpecialChars))
 	if err != nil {
 		return nil, err
 	}

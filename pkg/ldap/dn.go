@@ -44,3 +44,48 @@ func CanonicalizeDN(dn string) (*ldap3.DN, error) {
 
 	return dnv, nil
 }
+
+var dnValueSpecialCharEscapes = map[byte]string{
+	'#': `\23`,
+	'$': `\24`,
+	'@': `\40`,
+}
+
+func EscapeDNSpecialChars(dn string) string {
+	var out strings.Builder
+	out.Grow(len(dn))
+
+	inValue := false
+	valueStart := false
+	for i := 0; i < len(dn); i++ {
+		ch := dn[i]
+		switch {
+		case ch == '\\':
+			out.WriteByte(ch)
+			if i+1 < len(dn) {
+				i++
+				out.WriteByte(dn[i])
+			}
+			valueStart = false
+		case !inValue && ch == '=':
+			out.WriteByte(ch)
+			inValue = true
+			valueStart = true
+		case inValue && (ch == ',' || ch == ';' || ch == '+'):
+			out.WriteByte(ch)
+			inValue = false
+			valueStart = false
+		case inValue && ch == '#' && valueStart:
+			out.WriteByte(ch)
+			valueStart = false
+		case inValue && dnValueSpecialCharEscapes[ch] != "":
+			out.WriteString(dnValueSpecialCharEscapes[ch])
+			valueStart = false
+		default:
+			out.WriteByte(ch)
+			valueStart = false
+		}
+	}
+
+	return out.String()
+}

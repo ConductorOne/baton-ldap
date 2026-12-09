@@ -38,6 +38,9 @@ var (
 	disableOperationalAttrsField = field.BoolField("disable-operational-attrs", field.WithDescription("Disable fetching operational attributes. Some LDAP servers don't support these. If disabled, created_at and last login info will not be fetched"))
 	insecureSkipVerifyField      = field.BoolField("insecure-skip-verify", field.WithDescription("If connecting over TLS, skip verifying the server certificate"))
 
+	//revive:disable-next-line:line-length-limit
+	escapeDNSpecialCharsField = field.BoolField("escape-dn-special-chars", field.WithDescription(`Escape "#", "$" and "@" inside outgoing DN values as hex pairs (\23, \24, \40). Enable for LDAP servers or gateways whose DN parser rejects these characters unescaped`))
+
 	// The enable/disable definition is deliberately not defaulted, and
 	// deliberately not suggested either: revoke=Y/N is one customer's marker, and
 	// a value pre-filled into the configuration UI is accepted as-is by every
@@ -124,6 +127,7 @@ var ConfigurationFields = []field.SchemaField{
 	groupSearchDNField,
 	roleSearchDNField,
 	insecureSkipVerifyField,
+	escapeDNSpecialCharsField,
 	disableOperationalAttrsField,
 	disableUserAttributesField,
 	enableUserAttributesField,
@@ -236,6 +240,7 @@ func New(ctx context.Context, v *viper.Viper) (*Config, error) {
 
 	rv.InsecureSkipVerify = v.GetBool(insecureSkipVerifyField.FieldName)
 	rv.DisableOperationalAttrs = v.GetBool(disableOperationalAttrsField.FieldName)
+	rv.EscapeDNSpecialChars = v.GetBool(escapeDNSpecialCharsField.FieldName)
 
 	userStatusAttributes, err := normalizeUserStatusAttributes(v)
 	if err != nil {
@@ -705,6 +710,7 @@ type Config struct {
 
 	DisableOperationalAttrs bool
 	InsecureSkipVerify      bool
+	EscapeDNSpecialChars    bool
 
 	// GroupMemberAttribute pins the LDAP attribute that group membership is
 	// written to. Empty (and GroupMemberAttributeAuto) means the attribute is
