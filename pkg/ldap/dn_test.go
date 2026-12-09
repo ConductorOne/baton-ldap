@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestAggressiveEscapeDN(t *testing.T) {
+func TestDefensiveEscapeDN(t *testing.T) {
 	tests := []struct {
 		name  string
 		input string
@@ -36,12 +36,12 @@ func TestAggressiveEscapeDN(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.want, AggressiveEscapeDN(tc.input))
+			require.Equal(t, tc.want, DefensiveEscapeDN(tc.input))
 		})
 	}
 }
 
-func TestAggressiveEscapeDNIsIdempotent(t *testing.T) {
+func TestDefensiveEscapeDNIsIdempotent(t *testing.T) {
 	inputs := []string{
 		"uid=a#001111,ou=people,dc=racf,dc=com",
 		"cn=a b+uid=c=d,dc=example,dc=com",
@@ -49,12 +49,12 @@ func TestAggressiveEscapeDNIsIdempotent(t *testing.T) {
 		`cn=a\\b\ c,dc=example,dc=com`,
 	}
 	for _, input := range inputs {
-		once := AggressiveEscapeDN(input)
-		require.Equal(t, once, AggressiveEscapeDN(once))
+		once := DefensiveEscapeDN(input)
+		require.Equal(t, once, DefensiveEscapeDN(once))
 	}
 }
 
-func TestAggressiveEscapeDNRoundTripsThroughParser(t *testing.T) {
+func TestDefensiveEscapeDNRoundTripsThroughParser(t *testing.T) {
 	inputs := []string{
 		"uid=a#001111,ou=people,dc=racf,dc=com",
 		"cn=John Smith,ou=x y,dc=example,dc=com",
@@ -68,18 +68,18 @@ func TestAggressiveEscapeDNRoundTripsThroughParser(t *testing.T) {
 	for _, input := range inputs {
 		original, err := ldap3.ParseDN(input)
 		require.NoError(t, err, input)
-		escaped, err := ldap3.ParseDN(AggressiveEscapeDN(input))
+		escaped, err := ldap3.ParseDN(DefensiveEscapeDN(input))
 		require.NoError(t, err, input)
 		require.True(t, original.Equal(escaped), input)
 		require.Equal(t, original.String(), escaped.String(), input)
 	}
 }
 
-func TestAggressiveEscapeDNOnCanonicalizedDN(t *testing.T) {
+func TestDefensiveEscapeDNOnCanonicalizedDN(t *testing.T) {
 	dn, err := CanonicalizeDN("UID=A#1, OU=People ,DC=example,DC=com")
 	require.NoError(t, err)
 	require.Equal(t, "uid=a#1,ou=people,dc=example,dc=com", dn.String())
-	require.Equal(t, `uid=a\231,ou=people,dc=example,dc=com`, AggressiveEscapeDN(dn.String()))
+	require.Equal(t, `uid=a\231,ou=people,dc=example,dc=com`, DefensiveEscapeDN(dn.String()))
 }
 
 func TestClientWireDN(t *testing.T) {
@@ -89,13 +89,13 @@ func TestClientWireDN(t *testing.T) {
 	require.Equal(t, dn, off.wireDN(dn))
 
 	on := &Client{}
-	WithAggressiveEscape(true)(on)
+	WithDefensiveDNEscape(true)(on)
 	require.Equal(t, `uid=a\231,dc=example,dc=com`, on.wireDN(dn))
 }
 
 func TestClientWireRequestsDoNotMutateOriginal(t *testing.T) {
 	const dn = "uid=a#1,dc=example,dc=com"
-	on := &Client{aggressiveEscape: true}
+	on := &Client{defensiveDNEscape: true}
 	off := &Client{}
 
 	add := ldap3.NewAddRequest(dn, nil)

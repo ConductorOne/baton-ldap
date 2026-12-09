@@ -58,7 +58,7 @@ func isHexDigit(ch byte) bool {
 	return ch >= '0' && ch <= '9' || ch >= 'a' && ch <= 'f' || ch >= 'A' && ch <= 'F'
 }
 
-func AggressiveEscapeDN(dn string) string {
+func DefensiveEscapeDN(dn string) string {
 	var out strings.Builder
 	out.Grow(len(dn))
 

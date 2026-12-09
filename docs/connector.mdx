@@ -133,6 +133,27 @@ Two requirements come from the C1 side rather than from LDAP:
   The connector's bind account must have permission to modify the target entry.
 </Note>
 
+#### DN escaping for non-standard LDAP parsers
+
+Some LDAP servers and gateways use a DN parser that does not follow RFC 4514. These parsers reject a DN when a value contains an unescaped `#` or space in the middle. An example is a user ID such as `a#001111` in a directory that fronts a mainframe system. The server then returns an error for every read or write that uses that DN.
+
+Set `defensive-dn-escape` to send these DNs in escaped form:
+
+| Flag | Environment variable | Default | Description |
+| ---- | -------------------- | ------- | ----------- |
+| `--defensive-dn-escape` | `BATON_DEFENSIVE_DN_ESCAPE` | `false` | Escapes all RFC 4514 special characters (including mid-string # and spaces) regardless of position, for compatibility with non-standard LDAP parsers. |
+
+When you enable this option:
+
+- The connector escapes the special characters inside DN values as hex pairs. For example, `uid=a#001111,ou=people,dc=example,dc=com` becomes `uid=a\23001111,ou=people,dc=example,dc=com`.
+- The connector applies this to search base DNs and to add, modify, and delete requests.
+- The escaped DN is valid RFC 4514. A parser decodes it to the same value as the original DN.
+- Values that are already escaped stay as they are. The connector does not escape them twice.
+- The connector does not change the DN separators or the `=` between an attribute type and its value.
+- Resource IDs, DN matching, and caching are not affected. Only the DN that the connector sends to the server changes.
+
+The default behavior is unchanged. Enable this option only when the server rejects DNs that contain these characters.
+
 
 ## Gather LDAP credentials 
 
