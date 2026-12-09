@@ -17,21 +17,30 @@ func TestDefensiveEscapeDN(t *testing.T) {
 		{"plain dn unchanged", "uid=alice,ou=people,dc=example,dc=com", "uid=alice,ou=people,dc=example,dc=com"},
 		{"mid-value hash", "uid=a#001111,ou=people,dc=racf,dc=com", `uid=a\23001111,ou=people,dc=racf,dc=com`},
 		{"trailing hash", "cn=ab#,dc=example,dc=com", `cn=ab\23,dc=example,dc=com`},
-		{"leading hash hex string form", "cn=#0402,dc=example,dc=com", "cn=#0402,dc=example,dc=com"},
-		{"mid-value space", "cn=John Smith,dc=example,dc=com", `cn=John\20Smith,dc=example,dc=com`},
+		{"multiple hashes", "cn=a#b#c,dc=example,dc=com", `cn=a\23b\23c,dc=example,dc=com`},
+		{"leading hash escaped by go-ldap", `cn=\#ab#c,dc=example,dc=com`, `cn=\#ab\23c,dc=example,dc=com`},
+		{"hash directly after equals", "cn=#0402,dc=example,dc=com", "cn=#0402,dc=example,dc=com"},
+		{"interior space", "cn=John Smith,dc=example,dc=com", `cn=John\20Smith,dc=example,dc=com`},
+		{"several interior spaces", "cn=a  b c,dc=example,dc=com", `cn=a\20\20b\20c,dc=example,dc=com`},
 		{"leading space kept", "cn= John,dc=example,dc=com", "cn= John,dc=example,dc=com"},
 		{"trailing space kept", "cn=John ,dc=example,dc=com", "cn=John ,dc=example,dc=com"},
 		{"trailing space at end kept", "cn=John ", "cn=John "},
 		{"leading, interior and trailing spaces", "cn= John  Smith ,dc=example,dc=com", `cn= John\20\20Smith ,dc=example,dc=com`},
-		{"equals inside value", "cn=a=b,dc=example,dc=com", `cn=a\3Db,dc=example,dc=com`},
-		{"angle brackets and quote", `cn=<a>"b",dc=example,dc=com`, `cn=\3Ca\3E\22b\22,dc=example,dc=com`},
-		{"dollar and at sign untouched", "uid=a$b@c.com,dc=example,dc=com", "uid=a$b@c.com,dc=example,dc=com"},
+		{"go-ldap escaped leading space", `cn=\ John,dc=example,dc=com`, `cn=\ John,dc=example,dc=com`},
+		{"go-ldap escaped trailing space", `cn=John\ ,dc=example,dc=com`, `cn=John\ ,dc=example,dc=com`},
+		{"equals inside value unchanged", "cn=a=b,dc=example,dc=com", "cn=a=b,dc=example,dc=com"},
+		{"dollar and at sign unchanged", "uid=a$b@c.com,dc=example,dc=com", "uid=a$b@c.com,dc=example,dc=com"},
+		{"go-ldap escaped quote", `cn=a\"b,dc=example,dc=com`, `cn=a\"b,dc=example,dc=com`},
+		{"go-ldap escaped angle brackets", `cn=a\<b\>c,dc=example,dc=com`, `cn=a\<b\>c,dc=example,dc=com`},
+		{"go-ldap escaped plus", `cn=a\+b,dc=example,dc=com`, `cn=a\+b,dc=example,dc=com`},
+		{"go-ldap escaped semicolon", `cn=a\;b,dc=example,dc=com`, `cn=a\;b,dc=example,dc=com`},
+		{"go-ldap escaped comma", `cn=Doe\,John,dc=example,dc=com`, `cn=Doe\,John,dc=example,dc=com`},
+		{"escaped comma with space", `cn=Doe\, John,dc=example,dc=com`, `cn=Doe\,\20John,dc=example,dc=com`},
 		{"escaped hash", `uid=a\#b,dc=example,dc=com`, `uid=a\#b,dc=example,dc=com`},
 		{"hex escaped hash", `uid=a\23b,dc=example,dc=com`, `uid=a\23b,dc=example,dc=com`},
-		{"escaped comma", `cn=Doe\, John,dc=example,dc=com`, `cn=Doe\,\20John,dc=example,dc=com`},
-		{"escaped space", `cn=a\ b,dc=example,dc=com`, `cn=a\ b,dc=example,dc=com`},
-		{"literal backslash", `cn=a\\b,dc=example,dc=com`, `cn=a\5Cb,dc=example,dc=com`},
-		{"literal backslash then hash", `uid=a\\#b,dc=example,dc=com`, `uid=a\5C\23b,dc=example,dc=com`},
+		{"escaped backslash passes through", `cn=a\\b,dc=example,dc=com`, `cn=a\\b,dc=example,dc=com`},
+		{"escaped backslash then hash", `uid=a\\#b,dc=example,dc=com`, `uid=a\\\23b,dc=example,dc=com`},
+		{"escaped backslash then space", `cn=a\\ b,dc=example,dc=com`, `cn=a\\\20b,dc=example,dc=com`},
 		{"multiple rdns", "uid=a#1,ou=x y,dc=example,dc=com", `uid=a\231,ou=x\20y,dc=example,dc=com`},
 		{"multi-valued rdn", "uid=a#1+cn=b c,dc=example,dc=com", `uid=a\231+cn=b\20c,dc=example,dc=com`},
 		{"trailing backslash", `cn=a\`, `cn=a\`},
@@ -46,9 +55,10 @@ func TestDefensiveEscapeDN(t *testing.T) {
 func TestDefensiveEscapeDNIsIdempotent(t *testing.T) {
 	inputs := []string{
 		"uid=a#001111,ou=people,dc=racf,dc=com",
-		"cn=a b+uid=c=d,dc=example,dc=com",
+		"cn=a b+uid=c=d#e,dc=example,dc=com",
 		`cn=Doe\, John #2,dc=example,dc=com`,
-		`cn=a\\b\ c,dc=example,dc=com`,
+		`cn=a\\b\ c#d,dc=example,dc=com`,
+		`cn=\#a#b,dc=example,dc=com`,
 	}
 	for _, input := range inputs {
 		once := DefensiveEscapeDN(input)
@@ -59,6 +69,7 @@ func TestDefensiveEscapeDNIsIdempotent(t *testing.T) {
 func TestDefensiveEscapeDNRoundTripsThroughParser(t *testing.T) {
 	inputs := []string{
 		"uid=a#001111,ou=people,dc=racf,dc=com",
+		"cn=a#b#c,dc=example,dc=com",
 		"cn=John Smith,ou=x y,dc=example,dc=com",
 		"cn=John ,dc=example,dc=com",
 		"cn= John,dc=example,dc=com",
@@ -66,9 +77,11 @@ func TestDefensiveEscapeDNRoundTripsThroughParser(t *testing.T) {
 		"cn=a=b,dc=example,dc=com",
 		`cn=Doe\, John #2,dc=example,dc=com`,
 		`cn=\ lead\ ,dc=example,dc=com`,
+		`cn=\#lead#x,dc=example,dc=com`,
 		`cn=a\\b,dc=example,dc=com`,
+		`cn=a\\ b#c,dc=example,dc=com`,
+		`cn=a\"b\<c\>d\+e\;f,dc=example,dc=com`,
 		"uid=a#1+cn=b c,dc=example,dc=com",
-		`cn=<a>\"b\",dc=example,dc=com`,
 	}
 	for _, input := range inputs {
 		original, err := ldap3.ParseDN(input)
@@ -78,6 +91,14 @@ func TestDefensiveEscapeDNRoundTripsThroughParser(t *testing.T) {
 		require.True(t, original.Equal(escaped), input)
 		require.Equal(t, original.String(), escaped.String(), input)
 	}
+}
+
+func TestDefensiveEscapeDNKeepsGoLdapSerializedSpecials(t *testing.T) {
+	dn := &ldap3.DN{RDNs: []*ldap3.RelativeDN{{Attributes: []*ldap3.AttributeTypeAndValue{
+		{Type: "cn", Value: `a"b+c,d;e<f>g\h`},
+	}}}}
+	serialized := dn.String()
+	require.Equal(t, serialized, DefensiveEscapeDN(serialized))
 }
 
 func TestDefensiveEscapeDNOnCanonicalizedDN(t *testing.T) {

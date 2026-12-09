@@ -39,7 +39,7 @@ var (
 	insecureSkipVerifyField      = field.BoolField("insecure-skip-verify", field.WithDescription("If connecting over TLS, skip verifying the server certificate"))
 
 	//revive:disable-next-line:line-length-limit
-	defensiveDNEscapeField = field.BoolField("defensive-dn-escape", field.WithDescription("Escapes all RFC 4514 special characters (including mid-string # and spaces) regardless of position, for compatibility with non-standard LDAP parsers."))
+	defensiveDNEscapeField = field.BoolField("defensive-dn-escape", field.WithDescription(`Escapes '#' and spaces inside DN values, even where RFC 4514 does not require it, for compatibility with non-standard LDAP parsers.`))
 
 	// The enable/disable definition is deliberately not defaulted, and
 	// deliberately not suggested either: revoke=Y/N is one customer's marker, and

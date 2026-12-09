@@ -45,15 +45,6 @@ func CanonicalizeDN(dn string) (*ldap3.DN, error) {
 	return dnv, nil
 }
 
-var rfc4514ValueEscapes = map[byte]string{
-	' ': `\20`,
-	'"': `\22`,
-	'#': `\23`,
-	'<': `\3C`,
-	'=': `\3D`,
-	'>': `\3E`,
-}
-
 func isHexDigit(ch byte) bool {
 	return ch >= '0' && ch <= '9' || ch >= 'a' && ch <= 'f' || ch >= 'A' && ch <= 'F'
 }
@@ -90,9 +81,6 @@ func DefensiveEscapeDN(dn string) string {
 			case i+2 < len(dn) && isHexDigit(dn[i+1]) && isHexDigit(dn[i+2]):
 				out.WriteString(dn[i : i+3])
 				i += 2
-			case i+1 < len(dn) && dn[i+1] == '\\':
-				out.WriteString(`\5C`)
-				i++
 			case i+1 < len(dn):
 				out.WriteString(dn[i : i+2])
 				i++
@@ -108,18 +96,12 @@ func DefensiveEscapeDN(dn string) string {
 			out.WriteByte(ch)
 			inValue = false
 			valueStart = false
-		case inValue && ch == '#' && valueStart:
-			out.WriteByte(ch)
-			valueStart = false
+		case inValue && ch == '#' && !valueStart:
+			out.WriteString(`\23`)
+		case inValue && ch == ' ' && !valueStart && !isTrailingSpace(dn, i):
+			out.WriteString(`\20`)
 		case inValue && ch == ' ':
-			if valueStart || isTrailingSpace(dn, i) {
-				out.WriteByte(ch)
-			} else {
-				out.WriteString(`\20`)
-			}
-		case inValue && rfc4514ValueEscapes[ch] != "":
-			out.WriteString(rfc4514ValueEscapes[ch])
-			valueStart = false
+			out.WriteByte(ch)
 		default:
 			out.WriteByte(ch)
 			valueStart = false
