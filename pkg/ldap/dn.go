@@ -45,13 +45,20 @@ func CanonicalizeDN(dn string) (*ldap3.DN, error) {
 	return dnv, nil
 }
 
-var dnValueSpecialCharEscapes = map[byte]string{
+var rfc4514ValueEscapes = map[byte]string{
+	' ': `\20`,
+	'"': `\22`,
 	'#': `\23`,
-	'$': `\24`,
-	'@': `\40`,
+	'<': `\3C`,
+	'=': `\3D`,
+	'>': `\3E`,
 }
 
-func EscapeDNSpecialChars(dn string) string {
+func isHexDigit(ch byte) bool {
+	return ch >= '0' && ch <= '9' || ch >= 'a' && ch <= 'f' || ch >= 'A' && ch <= 'F'
+}
+
+func AggressiveEscapeDN(dn string) string {
 	var out strings.Builder
 	out.Grow(len(dn))
 
@@ -61,10 +68,18 @@ func EscapeDNSpecialChars(dn string) string {
 		ch := dn[i]
 		switch {
 		case ch == '\\':
-			out.WriteByte(ch)
-			if i+1 < len(dn) {
+			switch {
+			case i+2 < len(dn) && isHexDigit(dn[i+1]) && isHexDigit(dn[i+2]):
+				out.WriteString(dn[i : i+3])
+				i += 2
+			case i+1 < len(dn) && dn[i+1] == '\\':
+				out.WriteString(`\5C`)
 				i++
-				out.WriteByte(dn[i])
+			case i+1 < len(dn):
+				out.WriteString(dn[i : i+2])
+				i++
+			default:
+				out.WriteByte(ch)
 			}
 			valueStart = false
 		case !inValue && ch == '=':
@@ -78,8 +93,8 @@ func EscapeDNSpecialChars(dn string) string {
 		case inValue && ch == '#' && valueStart:
 			out.WriteByte(ch)
 			valueStart = false
-		case inValue && dnValueSpecialCharEscapes[ch] != "":
-			out.WriteString(dnValueSpecialCharEscapes[ch])
+		case inValue && rfc4514ValueEscapes[ch] != "":
+			out.WriteString(rfc4514ValueEscapes[ch])
 			valueStart = false
 		default:
 			out.WriteByte(ch)

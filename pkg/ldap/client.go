@@ -43,24 +43,24 @@ const (
 )
 
 type Client struct {
-	pool                 clientPool
-	filter               string
-	escapeDNSpecialChars bool
+	pool             clientPool
+	filter           string
+	aggressiveEscape bool
 }
 
 type ClientOption func(*Client)
 
-func WithEscapeDNSpecialChars(enabled bool) ClientOption {
+func WithAggressiveEscape(enabled bool) ClientOption {
 	return func(c *Client) {
-		c.escapeDNSpecialChars = enabled
+		c.aggressiveEscape = enabled
 	}
 }
 
 func (c *Client) wireDN(dn string) string {
-	if !c.escapeDNSpecialChars {
+	if !c.aggressiveEscape {
 		return dn
 	}
-	return EscapeDNSpecialChars(dn)
+	return AggressiveEscapeDN(dn)
 }
 
 type Entry = ldap.Entry
@@ -414,29 +414,29 @@ func (c *Client) _ldapSearch(ctx context.Context,
 }
 
 func (c *Client) wireAddRequest(req *ldap.AddRequest) *ldap.AddRequest {
-	if !c.escapeDNSpecialChars {
+	if !c.aggressiveEscape {
 		return req
 	}
 	escaped := *req
-	escaped.DN = EscapeDNSpecialChars(req.DN)
+	escaped.DN = AggressiveEscapeDN(req.DN)
 	return &escaped
 }
 
 func (c *Client) wireModifyRequest(req *ldap.ModifyRequest) *ldap.ModifyRequest {
-	if !c.escapeDNSpecialChars {
+	if !c.aggressiveEscape {
 		return req
 	}
 	escaped := *req
-	escaped.DN = EscapeDNSpecialChars(req.DN)
+	escaped.DN = AggressiveEscapeDN(req.DN)
 	return &escaped
 }
 
 func (c *Client) wireDelRequest(req *ldap.DelRequest) *ldap.DelRequest {
-	if !c.escapeDNSpecialChars {
+	if !c.aggressiveEscape {
 		return req
 	}
 	escaped := *req
-	escaped.DN = EscapeDNSpecialChars(req.DN)
+	escaped.DN = AggressiveEscapeDN(req.DN)
 	return &escaped
 }
 
