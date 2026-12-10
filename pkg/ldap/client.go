@@ -43,8 +43,24 @@ const (
 )
 
 type Client struct {
-	pool   clientPool
-	filter string
+	pool                 clientPool
+	filter               string
+	escapeDNHashAndSpace bool
+}
+
+type ClientOption func(*Client)
+
+func WithEscapeDNHashAndSpace(enabled bool) ClientOption {
+	return func(c *Client) {
+		c.escapeDNHashAndSpace = enabled
+	}
+}
+
+func (c *Client) wireDN(dn string) string {
+	if !c.escapeDNHashAndSpace {
+		return dn
+	}
+	return EscapeDNHashAndSpace(dn)
 }
 
 type Entry = ldap.Entry
@@ -353,7 +369,7 @@ func (c *Client) _ldapSearch(ctx context.Context,
 			filter = "(objectClass=*)"
 		}
 
-		baseDN := searchDN
+		baseDN := c.wireDN(searchDN)
 
 		l.Debug("searching for ldap entries", zap.String("search_dn", baseDN), zap.String("filter", filter), zap.Strings("attrNames", attrNames))
 
@@ -397,13 +413,65 @@ func (c *Client) _ldapSearch(ctx context.Context,
 	return ret, nextPageToken, nil
 }
 
+func escapeDNValuedAttributeValues(attributeType string, vals []string) []string {
+	if !IsDNValuedAttribute(attributeType) {
+		return vals
+	}
+	escaped := make([]string, len(vals))
+	for i, val := range vals {
+		escaped[i] = EscapeDNHashAndSpace(val)
+	}
+	return escaped
+}
+
+func (c *Client) wireAddRequest(req *ldap.AddRequest) *ldap.AddRequest {
+	if !c.escapeDNHashAndSpace {
+		return req
+	}
+	escaped := *req
+	escaped.DN = EscapeDNHashAndSpace(req.DN)
+	escaped.Attributes = make([]ldap.Attribute, len(req.Attributes))
+	for i, attr := range req.Attributes {
+		escaped.Attributes[i] = ldap.Attribute{Type: attr.Type, Vals: escapeDNValuedAttributeValues(attr.Type, attr.Vals)}
+	}
+	return &escaped
+}
+
+func (c *Client) wireModifyRequest(req *ldap.ModifyRequest) *ldap.ModifyRequest {
+	if !c.escapeDNHashAndSpace {
+		return req
+	}
+	escaped := *req
+	escaped.DN = EscapeDNHashAndSpace(req.DN)
+	escaped.Changes = make([]ldap.Change, len(req.Changes))
+	for i, change := range req.Changes {
+		escaped.Changes[i] = ldap.Change{
+			Operation: change.Operation,
+			Modification: ldap.PartialAttribute{
+				Type: change.Modification.Type,
+				Vals: escapeDNValuedAttributeValues(change.Modification.Type, change.Modification.Vals),
+			},
+		}
+	}
+	return &escaped
+}
+
+func (c *Client) wireDelRequest(req *ldap.DelRequest) *ldap.DelRequest {
+	if !c.escapeDNHashAndSpace {
+		return req
+	}
+	escaped := *req
+	escaped.DN = EscapeDNHashAndSpace(req.DN)
+	return &escaped
+}
+
 func (c *Client) LdapAdd(ctx context.Context, addRequest *ldap.AddRequest) error {
 	l := ctxzap.Extract(ctx)
 
 	l.Debug("adding ldap entry", zap.String("DN", addRequest.DN), zap.Any("attributes", addRequest.Attributes))
 
 	err := c.getConnection(ctx, true, func(client *ldapConn) error {
-		return client.conn.Add(addRequest)
+		return client.conn.Add(c.wireAddRequest(addRequest))
 	})
 	if err != nil {
 		l.Error("baton-ldap: client failed to add record", zap.Error(err))
@@ -419,7 +487,7 @@ func (c *Client) LdapAddStrict(ctx context.Context, addRequest *ldap.AddRequest)
 	l.Debug("adding ldap entry (strict)", zap.String("DN", addRequest.DN))
 
 	err := c.getConnection(ctx, false, func(client *ldapConn) error {
-		return client.conn.Add(addRequest)
+		return client.conn.Add(c.wireAddRequest(addRequest))
 	})
 	if err != nil {
 		l.Debug("baton-ldap: client failed to add record (strict)", zap.Error(err))
@@ -435,7 +503,7 @@ func (c *Client) LdapModify(ctx context.Context, modifyRequest *ldap.ModifyReque
 	l.Debug("modifying ldap entry", zap.String("DN", modifyRequest.DN), zap.Any("changes", modifyRequest.Changes))
 
 	err := c.getConnection(ctx, true, func(client *ldapConn) error {
-		return client.conn.Modify(modifyRequest)
+		return client.conn.Modify(c.wireModifyRequest(modifyRequest))
 	})
 	if err != nil {
 		l.Error("baton-ldap: client failed to modify record", zap.Error(err))
@@ -459,7 +527,7 @@ func (c *Client) LdapModifyStrict(ctx context.Context, modifyRequest *ldap.Modif
 	l.Debug("modifying ldap entry (strict)", zap.String("DN", modifyRequest.DN))
 
 	err := c.getConnection(ctx, false, func(client *ldapConn) error {
-		return client.conn.Modify(modifyRequest)
+		return client.conn.Modify(c.wireModifyRequest(modifyRequest))
 	})
 	if err != nil {
 		// Debug, not Error: getConnection already logs the raw error, and the
@@ -506,7 +574,7 @@ func (c *Client) LdapModifyStrictAndConfirm(
 	var confirmationErr error
 
 	err := c.getConnection(ctx, false, func(client *ldapConn) error {
-		if err := client.conn.Modify(modifyRequest); err != nil {
+		if err := client.conn.Modify(c.wireModifyRequest(modifyRequest)); err != nil {
 			return err
 		}
 		if confirm == nil {
@@ -534,7 +602,7 @@ func (c *Client) LdapModifyStrictAndConfirm(
 				case <-timer.C:
 				}
 			}
-			entry, err := searchOnConnection(client, modifyRequest.DN, attrNames)
+			entry, err := searchOnConnection(client, c.wireDN(modifyRequest.DN), attrNames)
 			if err != nil {
 				confirmationErr = err
 				continue
@@ -607,7 +675,7 @@ func (c *Client) LdapDelete(ctx context.Context, deleteRequest *ldap.DelRequest)
 	l.Debug("deleting ldap entry", zap.String("DN", deleteRequest.DN))
 
 	err := c.getConnection(ctx, true, func(client *ldapConn) error {
-		return client.conn.Del(deleteRequest)
+		return client.conn.Del(c.wireDelRequest(deleteRequest))
 	})
 	if err != nil {
 		l.Error("baton-ldap: client failed to delete record", zap.Error(err))
@@ -651,7 +719,7 @@ func getConnection(ctx context.Context, serverUrl string, password string, userD
 	return conn, nil
 }
 
-func NewClient(ctx context.Context, serverUrl string, password string, userDN string, insecureSkipVerify bool, filter string) (*Client, error) {
+func NewClient(ctx context.Context, serverUrl string, password string, userDN string, insecureSkipVerify bool, filter string, opts ...ClientOption) (*Client, error) {
 	_, err := getConnection(ctx, serverUrl, password, userDN, insecureSkipVerify)
 	if err != nil {
 		return nil, err
@@ -681,8 +749,13 @@ func NewClient(ctx context.Context, serverUrl string, password string, userDN st
 		return nil, err
 	}
 
-	return &Client{
+	client := &Client{
 		pool:   pool,
 		filter: filter,
-	}, nil
+	}
+	for _, opt := range opts {
+		opt(client)
+	}
+
+	return client, nil
 }

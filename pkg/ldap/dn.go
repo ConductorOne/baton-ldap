@@ -44,3 +44,69 @@ func CanonicalizeDN(dn string) (*ldap3.DN, error) {
 
 	return dnv, nil
 }
+
+func isHexDigit(ch byte) bool {
+	return ch >= '0' && ch <= '9' || ch >= 'a' && ch <= 'f' || ch >= 'A' && ch <= 'F'
+}
+
+func isTrailingSpace(dn string, i int) bool {
+	j := i
+	for j < len(dn) && dn[j] == ' ' {
+		j++
+	}
+	return j == len(dn) || dn[j] == ',' || dn[j] == ';' || dn[j] == '+'
+}
+
+var dnValuedAttributes = map[string]bool{
+	"member":       true,
+	"uniquemember": true,
+	"roleoccupant": true,
+}
+
+func IsDNValuedAttribute(attributeType string) bool {
+	return dnValuedAttributes[strings.ToLower(attributeType)]
+}
+
+func EscapeDNHashAndSpace(dn string) string {
+	var out strings.Builder
+	out.Grow(len(dn))
+
+	inValue := false
+	valueStart := false
+	for i := 0; i < len(dn); i++ {
+		ch := dn[i]
+		switch {
+		case ch == '\\':
+			switch {
+			case i+2 < len(dn) && isHexDigit(dn[i+1]) && isHexDigit(dn[i+2]):
+				out.WriteString(dn[i : i+3])
+				i += 2
+			case i+1 < len(dn):
+				out.WriteString(dn[i : i+2])
+				i++
+			default:
+				out.WriteByte(ch)
+			}
+			valueStart = false
+		case !inValue && ch == '=':
+			out.WriteByte(ch)
+			inValue = true
+			valueStart = true
+		case inValue && (ch == ',' || ch == ';' || ch == '+'):
+			out.WriteByte(ch)
+			inValue = false
+			valueStart = false
+		case inValue && ch == '#' && !valueStart:
+			out.WriteString(`\#`)
+		case inValue && ch == ' ' && !valueStart && !isTrailingSpace(dn, i):
+			out.WriteString(`\ `)
+		case inValue && ch == ' ':
+			out.WriteByte(ch)
+		default:
+			out.WriteByte(ch)
+			valueStart = false
+		}
+	}
+
+	return out.String()
+}
