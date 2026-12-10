@@ -43,24 +43,24 @@ const (
 )
 
 type Client struct {
-	pool              clientPool
-	filter            string
-	defensiveDNEscape bool
+	pool                 clientPool
+	filter               string
+	escapeDNHashAndSpace bool
 }
 
 type ClientOption func(*Client)
 
-func WithDefensiveDNEscape(enabled bool) ClientOption {
+func WithEscapeDNHashAndSpace(enabled bool) ClientOption {
 	return func(c *Client) {
-		c.defensiveDNEscape = enabled
+		c.escapeDNHashAndSpace = enabled
 	}
 }
 
 func (c *Client) wireDN(dn string) string {
-	if !c.defensiveDNEscape {
+	if !c.escapeDNHashAndSpace {
 		return dn
 	}
-	return DefensiveEscapeDN(dn)
+	return EscapeDNHashAndSpace(dn)
 }
 
 type Entry = ldap.Entry
@@ -419,17 +419,17 @@ func escapeDNValuedAttributeValues(attributeType string, vals []string) []string
 	}
 	escaped := make([]string, len(vals))
 	for i, val := range vals {
-		escaped[i] = DefensiveEscapeDN(val)
+		escaped[i] = EscapeDNHashAndSpace(val)
 	}
 	return escaped
 }
 
 func (c *Client) wireAddRequest(req *ldap.AddRequest) *ldap.AddRequest {
-	if !c.defensiveDNEscape {
+	if !c.escapeDNHashAndSpace {
 		return req
 	}
 	escaped := *req
-	escaped.DN = DefensiveEscapeDN(req.DN)
+	escaped.DN = EscapeDNHashAndSpace(req.DN)
 	escaped.Attributes = make([]ldap.Attribute, len(req.Attributes))
 	for i, attr := range req.Attributes {
 		escaped.Attributes[i] = ldap.Attribute{Type: attr.Type, Vals: escapeDNValuedAttributeValues(attr.Type, attr.Vals)}
@@ -438,11 +438,11 @@ func (c *Client) wireAddRequest(req *ldap.AddRequest) *ldap.AddRequest {
 }
 
 func (c *Client) wireModifyRequest(req *ldap.ModifyRequest) *ldap.ModifyRequest {
-	if !c.defensiveDNEscape {
+	if !c.escapeDNHashAndSpace {
 		return req
 	}
 	escaped := *req
-	escaped.DN = DefensiveEscapeDN(req.DN)
+	escaped.DN = EscapeDNHashAndSpace(req.DN)
 	escaped.Changes = make([]ldap.Change, len(req.Changes))
 	for i, change := range req.Changes {
 		escaped.Changes[i] = ldap.Change{
@@ -457,11 +457,11 @@ func (c *Client) wireModifyRequest(req *ldap.ModifyRequest) *ldap.ModifyRequest 
 }
 
 func (c *Client) wireDelRequest(req *ldap.DelRequest) *ldap.DelRequest {
-	if !c.defensiveDNEscape {
+	if !c.escapeDNHashAndSpace {
 		return req
 	}
 	escaped := *req
-	escaped.DN = DefensiveEscapeDN(req.DN)
+	escaped.DN = EscapeDNHashAndSpace(req.DN)
 	return &escaped
 }
 

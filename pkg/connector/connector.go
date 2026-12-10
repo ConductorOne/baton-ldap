@@ -169,7 +169,7 @@ func New(ctx context.Context, cf *config.Config) (*LDAP, error) {
 		zap.Stringer("server_url", cf.ServerURL),
 		zap.Stringer("bind_dn", cf.BindDN),
 		zap.Bool("disable_operational_attrs", cf.DisableOperationalAttrs),
-		zap.Bool("defensive_dn_escape", cf.DefensiveDNEscape))
+		zap.Bool("escape_dn_hash_and_space", cf.EscapeDNHashAndSpace))
 
 	ldapClient, err := ldap.NewClient(ctx,
 		cf.ServerURL.String(),
@@ -177,7 +177,7 @@ func New(ctx context.Context, cf *config.Config) (*LDAP, error) {
 		cf.BindDN.String(),
 		cf.InsecureSkipVerify,
 		cf.Filter,
-		ldap.WithDefensiveDNEscape(cf.DefensiveDNEscape))
+		ldap.WithEscapeDNHashAndSpace(cf.EscapeDNHashAndSpace))
 	if err != nil {
 		return nil, err
 	}

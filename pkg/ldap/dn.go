@@ -67,7 +67,7 @@ func IsDNValuedAttribute(attributeType string) bool {
 	return dnValuedAttributes[strings.ToLower(attributeType)]
 }
 
-func DefensiveEscapeDN(dn string) string {
+func EscapeDNHashAndSpace(dn string) string {
 	var out strings.Builder
 	out.Grow(len(dn))
 
@@ -97,9 +97,9 @@ func DefensiveEscapeDN(dn string) string {
 			inValue = false
 			valueStart = false
 		case inValue && ch == '#' && !valueStart:
-			out.WriteString(`\23`)
+			out.WriteString(`\#`)
 		case inValue && ch == ' ' && !valueStart && !isTrailingSpace(dn, i):
-			out.WriteString(`\20`)
+			out.WriteString(`\ `)
 		case inValue && ch == ' ':
 			out.WriteByte(ch)
 		default:

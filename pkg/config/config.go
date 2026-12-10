@@ -39,7 +39,7 @@ var (
 	insecureSkipVerifyField      = field.BoolField("insecure-skip-verify", field.WithDescription("If connecting over TLS, skip verifying the server certificate"))
 
 	//revive:disable-next-line:line-length-limit
-	defensiveDNEscapeField = field.BoolField("defensive-dn-escape", field.WithDescription(`Escapes '#' and spaces inside DN values, even where RFC 4514 does not require it, for compatibility with non-standard LDAP parsers.`))
+	escapeDNHashAndSpaceField = field.BoolField("escape-dn-hash-and-space", field.WithDescription(`Escapes '#' and spaces inside DN values, even where RFC 4514 does not require it, for compatibility with non-standard LDAP parsers.`))
 
 	// The enable/disable definition is deliberately not defaulted, and
 	// deliberately not suggested either: revoke=Y/N is one customer's marker, and
@@ -127,7 +127,7 @@ var ConfigurationFields = []field.SchemaField{
 	groupSearchDNField,
 	roleSearchDNField,
 	insecureSkipVerifyField,
-	defensiveDNEscapeField,
+	escapeDNHashAndSpaceField,
 	disableOperationalAttrsField,
 	disableUserAttributesField,
 	enableUserAttributesField,
@@ -240,7 +240,7 @@ func New(ctx context.Context, v *viper.Viper) (*Config, error) {
 
 	rv.InsecureSkipVerify = v.GetBool(insecureSkipVerifyField.FieldName)
 	rv.DisableOperationalAttrs = v.GetBool(disableOperationalAttrsField.FieldName)
-	rv.DefensiveDNEscape = v.GetBool(defensiveDNEscapeField.FieldName)
+	rv.EscapeDNHashAndSpace = v.GetBool(escapeDNHashAndSpaceField.FieldName)
 
 	userStatusAttributes, err := normalizeUserStatusAttributes(v)
 	if err != nil {
@@ -710,7 +710,7 @@ type Config struct {
 
 	DisableOperationalAttrs bool
 	InsecureSkipVerify      bool
-	DefensiveDNEscape       bool
+	EscapeDNHashAndSpace    bool
 
 	// GroupMemberAttribute pins the LDAP attribute that group membership is
 	// written to. Empty (and GroupMemberAttributeAuto) means the attribute is
