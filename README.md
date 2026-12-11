@@ -4,7 +4,7 @@
 
 `baton-ldap` is a connector for LDAP built using the [Baton SDK](https://github.com/conductorone/baton-sdk). It communicates with the LDAP protocol to sync data about roles, users, and groups.
 
-Check out [Baton](https://github.com/conductorone/baton) to learn more about the project in general.
+Check out [Baton](https://github.com/conductorone/baton-sdk) to learn more about the project in general.
 
 ## LDAP
 
@@ -20,7 +20,7 @@ _Also see [Set up an LDAP connector](https://www.conductorone.com/docs/product/i
 
 The latest release is available from the [`baton-ldap` Github releases page](https://github.com/ConductorOne/baton-ldap/releases).
 
-Pre-built container images compatible with Docker and other container runtimes are [published to GHCR](https://github.com/ConductorOne/baton-ldap/pkgs/container/baton-ldap):
+Pre-built container images compatible with Docker and other container runtimes are available from the [official connector registry](https://dist.conductorone.com/ConductorOne/baton-ldap):
 ```
 docker pull public.ecr.aws/conductorone/baton-ldap:latest
 ```
