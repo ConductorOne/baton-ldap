@@ -52,6 +52,7 @@ func TestValidateRotationCredentialOptions(t *testing.T) {
 	t.Run("nil options are rejected", func(t *testing.T) {
 		err := validateRotationCredentialOptions(nil)
 		require.Error(t, err)
+		require.Equal(t, codes.InvalidArgument, status.Code(err))
 		require.Contains(t, err.Error(), "missing credential options")
 	})
 
@@ -60,6 +61,7 @@ func TestValidateRotationCredentialOptions(t *testing.T) {
 		opts.SetNoPassword(&v2.LocalCredentialOptions_NoPassword{})
 		err := validateRotationCredentialOptions(opts)
 		require.Error(t, err)
+		require.Equal(t, codes.InvalidArgument, status.Code(err))
 		require.Contains(t, err.Error(), "no-password")
 	})
 
@@ -68,6 +70,7 @@ func TestValidateRotationCredentialOptions(t *testing.T) {
 		opts.SetForceChangeAtNextLogin(true)
 		err := validateRotationCredentialOptions(opts)
 		require.Error(t, err)
+		require.Equal(t, codes.InvalidArgument, status.Code(err))
 		require.Contains(t, err.Error(), "force_change_at_next_login")
 	})
 
@@ -85,6 +88,7 @@ func TestRotateRejectsNoPasswordBeforeDirectoryAccess(t *testing.T) {
 
 	_, _, err := ub.Rotate(rotationTestContext(), &v2.ResourceId{Resource: "cn=alice,ou=users,dc=example,dc=org"}, opts)
 	require.Error(t, err)
+	require.Equal(t, codes.InvalidArgument, status.Code(err))
 	require.Contains(t, err.Error(), "no-password")
 }
 
@@ -95,6 +99,7 @@ func TestRotateRejectsNilCredentialOptions(t *testing.T) {
 
 	_, _, err := ub.Rotate(rotationTestContext(), &v2.ResourceId{Resource: "cn=alice,ou=users,dc=example,dc=org"}, nil)
 	require.Error(t, err)
+	require.Equal(t, codes.InvalidArgument, status.Code(err))
 	require.Contains(t, err.Error(), "missing credential options")
 }
 
@@ -107,6 +112,7 @@ func TestRotateRejectsForceChangeAtNextLogin(t *testing.T) {
 
 	_, _, err := ub.Rotate(rotationTestContext(), &v2.ResourceId{Resource: "cn=alice,ou=users,dc=example,dc=org"}, opts)
 	require.Error(t, err)
+	require.Equal(t, codes.InvalidArgument, status.Code(err))
 	require.Contains(t, err.Error(), "force_change_at_next_login")
 }
 
@@ -141,17 +147,36 @@ func TestRotateRequiresLDAPS(t *testing.T) {
 
 	_, _, err := ub.Rotate(rotationTestContext(), &v2.ResourceId{Resource: "cn=alice,ou=users,dc=example,dc=org"}, randomPasswordOptions())
 	require.Error(t, err)
+	require.Equal(t, codes.FailedPrecondition, status.Code(err))
 	require.Contains(t, err.Error(), "ldaps://")
 
-	require.Error(t, validatePasswordTransport(false))
+	err = validatePasswordTransport(false)
+	require.Error(t, err)
+	require.Equal(t, codes.FailedPrecondition, status.Code(err))
+	require.Contains(t, err.Error(), "ldaps://")
 	require.NoError(t, validatePasswordTransport(true))
+}
+
+func TestValidateRFC3062Support(t *testing.T) {
+	require.NoError(t, validateRFC3062Support(true, nil))
+
+	err := validateRFC3062Support(false, nil)
+	require.Error(t, err)
+	require.Equal(t, codes.FailedPrecondition, status.Code(err))
+	require.Contains(t, err.Error(), "does not advertise the RFC 3062")
+	require.Contains(t, err.Error(), config.MechanismLDAPModify)
+
+	err = validateRFC3062Support(false, context.DeadlineExceeded)
+	require.Error(t, err)
+	require.Equal(t, codes.Unavailable, status.Code(err))
+	require.Contains(t, err.Error(), "failed to verify RFC 3062 support")
 }
 
 func TestPasswordMechanismDefaultIsRFC3062(t *testing.T) {
 	// An empty mechanism (a userBuilder built without config) selects rfc3062.
 	got, err := config.NormalizePasswordMechanism("")
 	require.NoError(t, err)
-	require.Equal(t, config.PasswordMechanismRFC3062, got)
+	require.Equal(t, config.MechanismRFC3062, got)
 }
 
 func TestBuildPasswordModifyRequest(t *testing.T) {

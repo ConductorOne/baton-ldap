@@ -536,27 +536,27 @@ func TestNewPasswordMechanism(t *testing.T) {
 	}{
 		{
 			name: "unset defaults to rfc3062",
-			want: PasswordMechanismRFC3062,
+			want: MechanismRFC3062,
 		},
 		{
 			name: "explicit rfc3062 is accepted",
 			yaml: "password-mechanism: rfc3062\n",
-			want: PasswordMechanismRFC3062,
+			want: MechanismRFC3062,
 		},
 		{
 			name: "explicit ldap-modify is accepted",
 			yaml: "password-mechanism: ldap-modify\n",
-			want: PasswordMechanismLDAPModify,
+			want: MechanismLDAPModify,
 		},
 		{
 			name: "casing is normalized",
 			yaml: "password-mechanism: LDAP-MODIFY\n",
-			want: PasswordMechanismLDAPModify,
+			want: MechanismLDAPModify,
 		},
 		{
 			name: "surrounding whitespace is trimmed",
 			yaml: "password-mechanism: \"  rfc3062  \"\n",
-			want: PasswordMechanismRFC3062,
+			want: MechanismRFC3062,
 		},
 		{
 			name:    "an unknown mechanism is rejected at startup",
@@ -571,8 +571,8 @@ func TestNewPasswordMechanism(t *testing.T) {
 			if tc.wantErr != "" {
 				require.Error(t, err)
 				require.Contains(t, err.Error(), tc.wantErr)
-				require.Contains(t, err.Error(), PasswordMechanismRFC3062)
-				require.Contains(t, err.Error(), PasswordMechanismLDAPModify)
+				require.Contains(t, err.Error(), MechanismRFC3062)
+				require.Contains(t, err.Error(), MechanismLDAPModify)
 				return
 			}
 			require.NoError(t, err)
@@ -582,9 +582,9 @@ func TestNewPasswordMechanism(t *testing.T) {
 }
 
 func TestEffectivePasswordMechanism(t *testing.T) {
-	require.Equal(t, PasswordMechanismRFC3062, (&Config{}).EffectivePasswordMechanism())
-	require.Equal(t, PasswordMechanismRFC3062, (*Config)(nil).EffectivePasswordMechanism())
-	require.Equal(t, PasswordMechanismLDAPModify, (&Config{PasswordMechanism: PasswordMechanismLDAPModify}).EffectivePasswordMechanism())
+	require.Equal(t, MechanismRFC3062, (&Config{}).EffectivePasswordMechanism())
+	require.Equal(t, MechanismRFC3062, (*Config)(nil).EffectivePasswordMechanism())
+	require.Equal(t, MechanismLDAPModify, (&Config{PasswordMechanism: MechanismLDAPModify}).EffectivePasswordMechanism())
 }
 
 func TestNormalizePasswordMechanism(t *testing.T) {
@@ -593,9 +593,9 @@ func TestNormalizePasswordMechanism(t *testing.T) {
 		want    string
 		wantErr bool
 	}{
-		{"", PasswordMechanismRFC3062, false},
-		{" rfc3062 ", PasswordMechanismRFC3062, false},
-		{"LDAP-MODIFY", PasswordMechanismLDAPModify, false},
+		{"", MechanismRFC3062, false},
+		{" rfc3062 ", MechanismRFC3062, false},
+		{"LDAP-MODIFY", MechanismLDAPModify, false},
 		{"member", "", true},
 	} {
 		got, err := NormalizePasswordMechanism(tc.raw)

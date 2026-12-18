@@ -89,7 +89,7 @@ var (
 		field.WithDescription("How credential rotation changes a user's password. \"rfc3062\" (default) uses the RFC 3062 "+
 			"Password Modify extended operation; \"ldap-modify\" writes userPassword with a strict LDAP Modify. "+
 			"Password rotation requires an ldaps:// connection. There is no fallback between the two mechanisms."),
-		field.WithDefaultValue(PasswordMechanismRFC3062))
+		field.WithDefaultValue(MechanismRFC3062))
 )
 
 const (
@@ -101,8 +101,8 @@ const (
 // extended operation; ldap-modify replaces userPassword with a direct LDAP
 // Modify. The two never fall back to each other.
 const (
-	PasswordMechanismRFC3062    = "rfc3062"
-	PasswordMechanismLDAPModify = "ldap-modify"
+	MechanismRFC3062    = "rfc3062"
+	MechanismLDAPModify = "ldap-modify"
 )
 
 var ErrCreateGroupUnsupported = errors.New("create_group is not supported when group-member-attribute is memberUid")
@@ -317,16 +317,16 @@ func NormalizePasswordMechanism(raw string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	switch {
 	case trimmed == "":
-		return PasswordMechanismRFC3062, nil
-	case strings.EqualFold(trimmed, PasswordMechanismRFC3062):
-		return PasswordMechanismRFC3062, nil
-	case strings.EqualFold(trimmed, PasswordMechanismLDAPModify):
-		return PasswordMechanismLDAPModify, nil
+		return MechanismRFC3062, nil
+	case strings.EqualFold(trimmed, MechanismRFC3062):
+		return MechanismRFC3062, nil
+	case strings.EqualFold(trimmed, MechanismLDAPModify):
+		return MechanismLDAPModify, nil
 	default:
 		return "", fmt.Errorf(
 			"%s: %q is not a supported password mechanism; expected %s or %s",
 			passwordMechanismField.FieldName, raw,
-			PasswordMechanismRFC3062, PasswordMechanismLDAPModify)
+			MechanismRFC3062, MechanismLDAPModify)
 	}
 }
 
@@ -772,7 +772,7 @@ type Config struct {
 	CreateGroupPlaceholderMember *ldap3.DN
 
 	// PasswordMechanism selects how password rotation writes a password.
-	// Normalized to PasswordMechanismRFC3062 or PasswordMechanismLDAPModify.
+	// Normalized to MechanismRFC3062 or MechanismLDAPModify.
 	PasswordMechanism string
 
 	UserStatusAttributes UserStatusAttributes
@@ -794,7 +794,7 @@ func (c *Config) EffectiveGroupMemberAttribute() string {
 // default, matching the value config.New stores when the field is unset.
 func (c *Config) EffectivePasswordMechanism() string {
 	if c == nil || c.PasswordMechanism == "" {
-		return PasswordMechanismRFC3062
+		return MechanismRFC3062
 	}
 	return c.PasswordMechanism
 }

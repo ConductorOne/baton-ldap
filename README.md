@@ -115,6 +115,10 @@ passwords are never logged.
 - `ldap-modify` is an explicit override for directories that do not implement RFC 3062. It performs
   a strict LDAP Modify replacing `userPassword` only. There is no fallback to `rfc3062`.
 
+**Upgrading:** existing installs upgrading to this password-rotation behavior must connect with
+`ldaps://` for password rotation and, where the directory does not advertise RFC 3062, explicitly set
+`password-mechanism: ldap-modify`.
+
 `no-password` credential option is not offered or accepted for rotation. `force_change_at_next_login`
 is not supported by either mechanism and is rejected rather than silently ignored.
 

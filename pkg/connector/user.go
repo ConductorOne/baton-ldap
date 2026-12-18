@@ -596,13 +596,13 @@ func (o *userResourceType) Rotate(ctx context.Context, resourceId *v2.ResourceId
 // rejected rather than silently ignored.
 func validateRotationCredentialOptions(credentialOptions *v2.LocalCredentialOptions) error {
 	if credentialOptions == nil {
-		return fmt.Errorf("ldap-connector: rotate: missing credential options")
+		return status.Errorf(codes.InvalidArgument, "ldap-connector: rotate: missing credential options")
 	}
 	if credentialOptions.GetForceChangeAtNextLogin() {
-		return fmt.Errorf("ldap-connector: rotate: force_change_at_next_login is not supported by this connector")
+		return status.Errorf(codes.InvalidArgument, "ldap-connector: rotate: force_change_at_next_login is not supported by this connector")
 	}
 	if credentialOptions.GetNoPassword() != nil {
-		return fmt.Errorf("ldap-connector: rotate: no-password credential option is not supported for password rotation")
+		return status.Errorf(codes.InvalidArgument, "ldap-connector: rotate: no-password credential option is not supported for password rotation")
 	}
 	return nil
 }
@@ -611,7 +611,7 @@ func validateRotationCredentialOptions(credentialOptions *v2.LocalCredentialOpti
 // by both password rotation mechanisms.
 func validatePasswordTransport(isTLS bool) error {
 	if !isTLS {
-		return fmt.Errorf("ldap-connector: password rotation requires a secure connection (ldaps://); plain ldap:// is not allowed")
+		return status.Errorf(codes.FailedPrecondition, "ldap-connector: password rotation requires a secure connection (ldaps://); plain ldap:// is not allowed")
 	}
 	return nil
 }
@@ -624,6 +624,23 @@ func (o *userResourceType) RotateCapabilityDetails(ctx context.Context) (*v2.Cre
 		},
 		PreferredCredentialOption: v2.CapabilityDetailCredentialOption_CAPABILITY_DETAIL_CREDENTIAL_OPTION_ENCRYPTED_PASSWORD,
 	}, nil, nil
+}
+
+// validateRFC3062Support turns the root DSE capability check into a gRPC
+// status error: a lookup failure is retryable (Unavailable), while a server
+// that does not advertise RFC 3062 is a configuration problem (FailedPrecondition).
+func validateRFC3062Support(supported bool, lookupErr error) error {
+	if lookupErr != nil {
+		return status.Errorf(codes.Unavailable, "ldap-connector: failed to verify RFC 3062 support: %v", lookupErr)
+	}
+	if !supported {
+		return status.Errorf(
+			codes.FailedPrecondition,
+			"ldap-connector: password-mechanism %s: server does not advertise the RFC 3062 Password Modify extension (%s); "+
+				"set password-mechanism to %s to use direct LDAP Modify",
+			config.MechanismRFC3062, ldap.PasswordModifyOID, config.MechanismLDAPModify)
+	}
+	return nil
 }
 
 // buildPasswordModifyRequest builds the RFC 3062 Password Modify request for
@@ -663,16 +680,10 @@ func (o *userResourceType) setPassword(
 	// Verify the RFC 3062 extension is advertised before touching the user or
 	// writing anything. There is deliberately no fallback to ldap-modify: the
 	// operator must choose that mechanism explicitly.
-	if mechanism == config.PasswordMechanismRFC3062 {
+	if mechanism == config.MechanismRFC3062 {
 		supported, err := o.client.SupportsExtension(ctx, ldap.PasswordModifyOID)
-		if err != nil {
-			return nil, nil, fmt.Errorf("ldap-connector: failed to verify RFC 3062 support: %w", err)
-		}
-		if !supported {
-			return nil, nil, fmt.Errorf(
-				"ldap-connector: password-mechanism %s: server does not advertise the RFC 3062 Password Modify extension (%s); "+
-					"set password-mechanism to %s to use direct LDAP Modify",
-				config.PasswordMechanismRFC3062, ldap.PasswordModifyOID, config.PasswordMechanismLDAPModify)
+		if err := validateRFC3062Support(supported, err); err != nil {
+			return nil, nil, err
 		}
 	}
 
@@ -691,13 +702,13 @@ func (o *userResourceType) setPassword(
 	}
 
 	switch mechanism {
-	case config.PasswordMechanismRFC3062:
+	case config.MechanismRFC3062:
 		req := buildPasswordModifyRequest(acc.DN, password)
 		if _, err := o.client.PasswordModify(ctx, req); err != nil {
 			l.Warn("baton-ldap: rfc3062 password modify failed", zap.Error(err), zap.String("dn", acc.DN))
 			return nil, nil, err
 		}
-	case config.PasswordMechanismLDAPModify:
+	case config.MechanismLDAPModify:
 		req := buildPasswordReplaceRequest(acc.DN, password)
 		// Strict so schema/permission rejections surface (LdapModify would
 		// mask them). The strict path logs only the DN, never the change list.

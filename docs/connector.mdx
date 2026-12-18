@@ -67,6 +67,10 @@ The `password-mechanism` setting selects how the password is written:
 
 There is no fallback between mechanisms: the configured mechanism is the only one attempted. Rotation supports random and encrypted (supplied) passwords; the no-password option is not supported for rotation, and `force_change_at_next_login` is rejected because neither mechanism can guarantee it.
 
+<Note>
+    **Upgrading:** existing installs upgrading to this password-rotation behavior must use an `ldaps://` connection for password rotation and, where the directory does not advertise RFC 3062, explicitly set `password-mechanism: ldap-modify`.
+</Note>
+
 ### Connector actions
 
 Connector actions are custom capabilities that extend C1 automations with app-specific operations. You can use connector actions in the [Perform connector action](/product/admin/automations-steps-reference#perform-connector-action) automation step.
