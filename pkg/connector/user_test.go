@@ -22,7 +22,14 @@ func TestCreateAccountCommaInCN(t *testing.T) {
 	connector, err := createConnector(ctx, t, "")
 	require.NoError(t, err)
 
-	ub := userBuilder(connector.client, connector.config.UserSearchDN, connector.config.DisableOperationalAttrs, connector.config.UserStatusAttributes, connector.config.EffectivePasswordMechanism())
+	ub := userBuilder(
+		connector.client,
+		connector.config.UserSearchDN,
+		connector.config.DisableOperationalAttrs,
+		connector.config.UserStatusAttributes,
+		connector.config.EffectivePasswordMechanism(),
+		connector.config.EffectivePasswordAttribute(),
+	)
 
 	profile, err := structpb.NewStruct(map[string]interface{}{
 		"suffix":      "dc=example,dc=org",
@@ -290,7 +297,14 @@ func TestCreateAccountRandomPasswordSetAtCreation(t *testing.T) {
 	connector, container, err := createConnectorWithContainer(ctx, t, "")
 	require.NoError(t, err)
 
-	ub := userBuilder(connector.client, connector.config.UserSearchDN, connector.config.DisableOperationalAttrs, connector.config.UserStatusAttributes, connector.config.EffectivePasswordMechanism())
+	ub := userBuilder(
+		connector.client,
+		connector.config.UserSearchDN,
+		connector.config.DisableOperationalAttrs,
+		connector.config.UserStatusAttributes,
+		connector.config.EffectivePasswordMechanism(),
+		connector.config.EffectivePasswordAttribute(),
+	)
 
 	profile, err := structpb.NewStruct(map[string]interface{}{
 		"suffix":      "dc=example,dc=org",
@@ -331,7 +345,14 @@ func TestCreateAccountDedupsHardcodedUserPassword(t *testing.T) {
 	connector, container, err := createConnectorWithContainer(ctx, t, "")
 	require.NoError(t, err)
 
-	ub := userBuilder(connector.client, connector.config.UserSearchDN, connector.config.DisableOperationalAttrs, connector.config.UserStatusAttributes, connector.config.EffectivePasswordMechanism())
+	ub := userBuilder(
+		connector.client,
+		connector.config.UserSearchDN,
+		connector.config.DisableOperationalAttrs,
+		connector.config.UserStatusAttributes,
+		connector.config.EffectivePasswordMechanism(),
+		connector.config.EffectivePasswordAttribute(),
+	)
 
 	const hardcoded = "HardCoded123!"
 	profile, err := structpb.NewStruct(map[string]interface{}{

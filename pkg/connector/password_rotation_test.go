@@ -205,12 +205,26 @@ func TestBuildPasswordModifyRequest(t *testing.T) {
 }
 
 func TestBuildPasswordReplaceRequest(t *testing.T) {
-	req := buildPasswordReplaceRequest("cn=alice,ou=users,dc=example,dc=org", "secret")
-	require.Equal(t, "cn=alice,ou=users,dc=example,dc=org", req.DN)
-	require.Len(t, req.Changes, 1)
-	require.EqualValues(t, ldap3.ReplaceAttribute, req.Changes[0].Operation)
-	require.Equal(t, attrUserPassword, req.Changes[0].Modification.Type)
-	require.Equal(t, []string{"secret"}, req.Changes[0].Modification.Vals)
+	tests := []struct {
+		name      string
+		attribute string
+		want      string
+	}{
+		{name: "empty attribute defaults to userPassword", attribute: "", want: attrUserPassword},
+		{name: "explicit userPassword", attribute: attrUserPassword, want: attrUserPassword},
+		{name: "custom attribute", attribute: "customPassword", want: "customPassword"},
+		{name: "attribute with binary option", attribute: "userPassword;binary", want: "userPassword;binary"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req := buildPasswordReplaceRequest("cn=alice,ou=users,dc=example,dc=org", "secret", tc.attribute)
+			require.Equal(t, "cn=alice,ou=users,dc=example,dc=org", req.DN)
+			require.Len(t, req.Changes, 1)
+			require.EqualValues(t, ldap3.ReplaceAttribute, req.Changes[0].Operation)
+			require.Equal(t, tc.want, req.Changes[0].Modification.Type)
+			require.Equal(t, []string{"secret"}, req.Changes[0].Modification.Vals)
+		})
+	}
 }
 
 func TestPlaintextPasswordDataEmpty(t *testing.T) {

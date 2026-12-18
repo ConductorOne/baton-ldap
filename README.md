@@ -48,6 +48,7 @@ brew install conductorone/baton/baton conductorone/baton/baton-ldap
 | `--create-group-object-class` | `BATON_CREATE_GROUP_OBJECT_CLASS` |  **optional** The object class `create_group` gives a new group: `groupOfUniqueNames` or `groupOfNames`. Unset by default, which follows `--group-member-attribute`. See [`create_group`](#create_group). |
 | `--create-group-placeholder-member` | `BATON_CREATE_GROUP_PLACEHOLDER_MEMBER` |  **optional** A DN that `create_group` writes as the first member of a new group, for directories that refuse a group with no member. Sync does not report it as a member. See [`create_group`](#create_group). |
 | `--password-mechanism` | `BATON_PASSWORD_MECHANISM` |  **optional** How credential rotation writes a user's password: `rfc3062` (default) or `ldap-modify`. Any other value is rejected at startup. See [Password rotation](#password-rotation). |
+| `--password-attribute` | `BATON_PASSWORD_ATTRIBUTE` |  **optional** The LDAP attribute `ldap-modify` password rotation replaces. Defaults to `userPassword`. Ignored by `rfc3062`. See [Password rotation](#password-rotation). |
 
 Use `baton-ldap --help` to see all configuration flags and environment variables.
 
@@ -113,11 +114,23 @@ passwords are never logged.
   that the server's root DSE advertises the extension (OID `1.3.6.1.4.1.4203.1.11.1`) before
   writing and fails with a clear error when it does not. There is no fallback to `ldap-modify`.
 - `ldap-modify` is an explicit override for directories that do not implement RFC 3062. It performs
-  a strict LDAP Modify replacing `userPassword` only. There is no fallback to `rfc3062`.
+  a strict LDAP Modify replacing the configured password attribute only. There is no fallback to
+  `rfc3062`.
+
+`--password-attribute` (environment variable `BATON_PASSWORD_ATTRIBUTE`) selects the single LDAP
+attribute that `ldap-modify` writes. It defaults to `userPassword`. The value must be an LDAP
+attribute description: a descriptor or numeric OID, optionally with `;option` suffixes such as
+`userPassword;binary` (`customPassword` and `2.5.4.35` are also examples). Spaces, control characters,
+empty options and malformed names are rejected at startup. This setting accepts one attribute name
+only -- it does not support expressions, templates, hashing or encoding transforms, or multi-attribute
+maps. It is used only for credential rotation with `ldap-modify`; `rfc3062` resolves password storage
+server-side and ignores this setting, and account creation always uses `userPassword`.
 
 **Upgrading:** existing installs upgrading to this password-rotation behavior must connect with
 `ldaps://` for password rotation and, where the directory does not advertise RFC 3062, explicitly set
-`password-mechanism: ldap-modify`.
+`password-mechanism: ldap-modify`. Deployments that leave `password-attribute` unset keep writing
+`userPassword` as before; set it only when the directory stores rotated passwords in a different
+attribute.
 
 `no-password` credential option is not offered or accepted for rotation. `force_change_at_next_login`
 is not supported by either mechanism and is rejected rather than silently ignored.

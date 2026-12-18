@@ -60,6 +60,7 @@ type userResourceType struct {
 	disableOperationalAttrs bool
 	statusAttributes        config.UserStatusAttributes
 	passwordMechanism       string
+	passwordAttribute       string
 }
 
 var _ builder.AccountManager = &userResourceType{}
@@ -592,7 +593,7 @@ func (o *userResourceType) Rotate(ctx context.Context, resourceId *v2.ResourceId
 // RotateCapabilityDetails and is rejected here as well so a caller cannot
 // silently delete a password through an unsupported option.
 // ForceChangeAtNextLogin cannot be guaranteed by either supported mechanism
-// (RFC 3062 Password Modify or a direct userPassword Modify), so it is
+// (RFC 3062 Password Modify or a direct password-attribute Modify), so it is
 // rejected rather than silently ignored.
 func validateRotationCredentialOptions(credentialOptions *v2.LocalCredentialOptions) error {
 	if credentialOptions == nil {
@@ -663,16 +664,21 @@ func buildPasswordModifyRequest(userDN, password string) *ldap3.PasswordModifyRe
 }
 
 // buildPasswordReplaceRequest builds the direct LDAP Modify request used by
-// the ldap-modify mechanism: a strict Replace of userPassword only. It never
-// deletes userPassword and never hashes client-side.
-func buildPasswordReplaceRequest(userDN, password string) *ldap3.ModifyRequest {
+// the ldap-modify mechanism: a strict Replace of the configured password
+// attribute only. An empty attribute falls back to userPassword for a
+// directly-constructed userResourceType. It never deletes the attribute and
+// never hashes client-side.
+func buildPasswordReplaceRequest(userDN, password, attribute string) *ldap3.ModifyRequest {
+	if attribute == "" {
+		attribute = attrUserPassword
+	}
 	return &ldap3.ModifyRequest{
 		DN: userDN,
 		Changes: []ldap3.Change{
 			{
 				Operation: ldap3.ReplaceAttribute,
 				Modification: ldap3.PartialAttribute{
-					Type: attrUserPassword,
+					Type: attribute,
 					Vals: []string{password},
 				},
 			},
@@ -721,7 +727,7 @@ func (o *userResourceType) setPassword(
 			return nil, nil, err
 		}
 	case config.MechanismLDAPModify:
-		req := buildPasswordReplaceRequest(acc.DN, password)
+		req := buildPasswordReplaceRequest(acc.DN, password, o.passwordAttribute)
 		// Strict so schema/permission rejections surface (LdapModify would
 		// mask them). The strict path logs only the DN, never the change list.
 		if err := o.client.LdapModifyStrict(ctx, req); err != nil {
@@ -900,7 +906,14 @@ func getAccount(ctx context.Context, client *ldap.Client, dn string) (*ldap.Entr
 	return userEntry, nil
 }
 
-func userBuilder(client *ldap.Client, userSearchDN *ldap3.DN, disableOperationalAttrs bool, statusAttributes config.UserStatusAttributes, passwordMechanism string) *userResourceType {
+func userBuilder(
+	client *ldap.Client,
+	userSearchDN *ldap3.DN,
+	disableOperationalAttrs bool,
+	statusAttributes config.UserStatusAttributes,
+	passwordMechanism string,
+	passwordAttribute string,
+) *userResourceType {
 	return &userResourceType{
 		resourceType:            resourceTypeUser,
 		userSearchDN:            userSearchDN,
@@ -908,5 +921,6 @@ func userBuilder(client *ldap.Client, userSearchDN *ldap3.DN, disableOperational
 		disableOperationalAttrs: disableOperationalAttrs,
 		statusAttributes:        statusAttributes,
 		passwordMechanism:       passwordMechanism,
+		passwordAttribute:       passwordAttribute,
 	}
 }
