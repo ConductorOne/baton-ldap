@@ -47,6 +47,7 @@ brew install conductorone/baton/baton conductorone/baton/baton-ldap
 | `--group-member-attribute` | `BATON_GROUP_MEMBER_ATTRIBUTE` |  **optional** Which LDAP attribute to write group membership to: `auto` (default), `member`, `uniqueMember` or `memberUid`. See [Group membership attribute](#group-membership-attribute). |
 | `--create-group-object-class` | `BATON_CREATE_GROUP_OBJECT_CLASS` |  **optional** The object class `create_group` gives a new group: `groupOfUniqueNames` or `groupOfNames`. Unset by default, which follows `--group-member-attribute`. See [`create_group`](#create_group). |
 | `--create-group-placeholder-member` | `BATON_CREATE_GROUP_PLACEHOLDER_MEMBER` |  **optional** A DN that `create_group` writes as the first member of a new group, for directories that refuse a group with no member. Sync does not report it as a member. See [`create_group`](#create_group). |
+| `--password-mechanism` | `BATON_PASSWORD_MECHANISM` |  **optional** How credential rotation writes a user's password: `rfc3062` (default) or `ldap-modify`. Any other value is rejected at startup. See [Password rotation](#password-rotation). |
 
 Use `baton-ldap --help` to see all configuration flags and environment variables.
 
@@ -97,6 +98,25 @@ enable-user-attributes:
   string: `BATON_DISABLE_USER_ATTRIBUTES='{"revoke":"Y"}'` is accepted, while
   `BATON_DISABLE_USER_ATTRIBUTES='revoke=Y'` is rejected at startup instead of silently configuring
   nothing.
+
+## Password rotation
+
+Credential rotation (the connector's credential management capability, not a connector action) sets a
+user's password. The target must be within the configured `user-search-dn` (or `base-dn`) scope;
+out-of-scope targets are reported as not found. Password rotation **requires** an `ldaps://`
+connection: a plain `ldap://` URL is rejected before any lookup or write. Generated or supplied
+passwords are never logged.
+
+`--password-mechanism` selects how the password is written:
+
+- `rfc3062` (default) uses the RFC 3062 Password Modify extended operation. The connector verifies
+  that the server's root DSE advertises the extension (OID `1.3.6.1.4.1.4203.1.11.1`) before
+  writing and fails with a clear error when it does not. There is no fallback to `ldap-modify`.
+- `ldap-modify` is an explicit override for directories that do not implement RFC 3062. It performs
+  a strict LDAP Modify replacing `userPassword` only. There is no fallback to `rfc3062`.
+
+`no-password` credential option is not offered or accepted for rotation. `force_change_at_next_login`
+is not supported by either mechanism and is rejected rather than silently ignored.
 
 ## --create-account
 

@@ -54,7 +54,7 @@ type LDAP struct {
 
 func (l *LDAP) ResourceSyncers(ctx context.Context) []connectorbuilder.ResourceSyncer {
 	return []connectorbuilder.ResourceSyncer{
-		userBuilder(l.client, l.config.UserSearchDN, l.config.DisableOperationalAttrs, l.config.UserStatusAttributes),
+		userBuilder(l.client, l.config.UserSearchDN, l.config.DisableOperationalAttrs, l.config.UserStatusAttributes, l.config.EffectivePasswordMechanism()),
 		l.groupSyncer(),
 		roleBuilder(l.client, l.config.RoleSearchDN),
 	}

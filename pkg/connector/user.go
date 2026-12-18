@@ -18,6 +18,8 @@ import (
 	ldap3 "github.com/go-ldap/ldap/v3"
 	"github.com/grpc-ecosystem/go-grpc-middleware/logging/zap/ctxzap"
 	"go.uber.org/zap"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/conductorone/baton-ldap/pkg/config"
 	"github.com/conductorone/baton-ldap/pkg/ldap"
@@ -57,6 +59,7 @@ type userResourceType struct {
 	userSearchDN            *ldap3.DN
 	disableOperationalAttrs bool
 	statusAttributes        config.UserStatusAttributes
+	passwordMechanism       string
 }
 
 var _ builder.AccountManager = &userResourceType{}
@@ -541,14 +544,42 @@ func (o *userResourceType) CreateAccount(
 func (o *userResourceType) Rotate(ctx context.Context, resourceId *v2.ResourceId, credentialOptions *v2.LocalCredentialOptions) ([]*v2.PlaintextData, annotations.Annotations, error) {
 	l := ctxzap.Extract(ctx)
 
+	if resourceId == nil {
+		return nil, nil, status.Errorf(codes.InvalidArgument, "ldap-connector: rotate: missing user resource id")
+	}
 	l.Debug("rotating user", zap.String("resource_id", resourceId.Resource))
+
+	if err := validateRotationCredentialOptions(credentialOptions); err != nil {
+		return nil, nil, err
+	}
+
+	mechanism, err := config.NormalizePasswordMechanism(o.passwordMechanism)
+	if err != nil {
+		return nil, nil, fmt.Errorf("ldap-connector: rotate: %w", err)
+	}
 
 	userDN, err := ldap.CanonicalizeDN(resourceId.Resource)
 	if err != nil {
-		return nil, nil, fmt.Errorf("ldap-connector: failed to canonicalize user DN: %w", err)
+		return nil, nil, status.Errorf(codes.InvalidArgument, "ldap-connector: rotate: invalid user DN %q: %v", resourceId.Resource, err)
 	}
 
-	ptd, annos, err := o.setPassword(ctx, userDN.String(), credentialOptions)
+	// Fail-closed scope check before any lookup or write: only entries within
+	// the configured user search scope may have their password rotated. Report
+	// out-of-scope as NotFound to match the lifecycle actions and avoid leaking
+	// the existence of entries outside the connector's managed subtree.
+	if err := assertDNInScope(userDN, o.userSearchDN); err != nil {
+		l.Debug("rotate: target out of scope", zap.String("dn", userDN.String()), zap.Error(err))
+		return nil, nil, status.Errorf(codes.NotFound, "ldap-connector: user not found")
+	}
+
+	// Password operations require LDAPS. Checked before any directory access
+	// (lookup, root DSE read or write) so the rotation never sends a password
+	// over plaintext and the refusal is identical for both mechanisms.
+	if err := validatePasswordTransport(o.client.IsTLS()); err != nil {
+		return nil, nil, err
+	}
+
+	ptd, annos, err := o.setPassword(ctx, userDN.String(), mechanism, credentialOptions)
 	if err != nil {
 		return nil, nil, fmt.Errorf("ldap-connector: failed to set password: %w", err)
 	}
@@ -556,67 +587,131 @@ func (o *userResourceType) Rotate(ctx context.Context, resourceId *v2.ResourceId
 	return ptd, annos, nil
 }
 
+// validateRotationCredentialOptions rejects credential options password
+// rotation cannot honor. NoPassword is not offered in
+// RotateCapabilityDetails and is rejected here as well so a caller cannot
+// silently delete a password through an unsupported option.
+// ForceChangeAtNextLogin cannot be guaranteed by either supported mechanism
+// (RFC 3062 Password Modify or a direct userPassword Modify), so it is
+// rejected rather than silently ignored.
+func validateRotationCredentialOptions(credentialOptions *v2.LocalCredentialOptions) error {
+	if credentialOptions == nil {
+		return fmt.Errorf("ldap-connector: rotate: missing credential options")
+	}
+	if credentialOptions.GetForceChangeAtNextLogin() {
+		return fmt.Errorf("ldap-connector: rotate: force_change_at_next_login is not supported by this connector")
+	}
+	if credentialOptions.GetNoPassword() != nil {
+		return fmt.Errorf("ldap-connector: rotate: no-password credential option is not supported for password rotation")
+	}
+	return nil
+}
+
+// validatePasswordTransport enforces the secure transport requirement shared
+// by both password rotation mechanisms.
+func validatePasswordTransport(isTLS bool) error {
+	if !isTLS {
+		return fmt.Errorf("ldap-connector: password rotation requires a secure connection (ldaps://); plain ldap:// is not allowed")
+	}
+	return nil
+}
+
 func (o *userResourceType) RotateCapabilityDetails(ctx context.Context) (*v2.CredentialDetailsCredentialRotation, annotations.Annotations, error) {
 	return &v2.CredentialDetailsCredentialRotation{
 		SupportedCredentialOptions: []v2.CapabilityDetailCredentialOption{
 			v2.CapabilityDetailCredentialOption_CAPABILITY_DETAIL_CREDENTIAL_OPTION_ENCRYPTED_PASSWORD,
-			v2.CapabilityDetailCredentialOption_CAPABILITY_DETAIL_CREDENTIAL_OPTION_NO_PASSWORD,
 			v2.CapabilityDetailCredentialOption_CAPABILITY_DETAIL_CREDENTIAL_OPTION_RANDOM_PASSWORD,
 		},
 		PreferredCredentialOption: v2.CapabilityDetailCredentialOption_CAPABILITY_DETAIL_CREDENTIAL_OPTION_ENCRYPTED_PASSWORD,
 	}, nil, nil
 }
 
+// buildPasswordModifyRequest builds the RFC 3062 Password Modify request for
+// an administrative reset: the target DN as UserIdentity, no OldPassword, and
+// the new password as NewPassword.
+func buildPasswordModifyRequest(userDN, password string) *ldap3.PasswordModifyRequest {
+	return ldap3.NewPasswordModifyRequest(userDN, "", password)
+}
+
+// buildPasswordReplaceRequest builds the direct LDAP Modify request used by
+// the ldap-modify mechanism: a strict Replace of userPassword only. It never
+// deletes userPassword and never hashes client-side.
+func buildPasswordReplaceRequest(userDN, password string) *ldap3.ModifyRequest {
+	return &ldap3.ModifyRequest{
+		DN: userDN,
+		Changes: []ldap3.Change{
+			{
+				Operation: ldap3.ReplaceAttribute,
+				Modification: ldap3.PartialAttribute{
+					Type: attrUserPassword,
+					Vals: []string{password},
+				},
+			},
+		},
+	}
+}
+
 func (o *userResourceType) setPassword(
 	ctx context.Context,
 	dn string,
+	mechanism string,
 	credentialOptions *v2.LocalCredentialOptions,
 ) ([]*v2.PlaintextData, annotations.Annotations, error) {
 	l := ctxzap.Extract(ctx)
-	l.Debug("setting password for user", zap.String("dn", dn))
+	l.Debug("setting password for user", zap.String("dn", dn), zap.String("mechanism", mechanism))
+
+	// Verify the RFC 3062 extension is advertised before touching the user or
+	// writing anything. There is deliberately no fallback to ldap-modify: the
+	// operator must choose that mechanism explicitly.
+	if mechanism == config.PasswordMechanismRFC3062 {
+		supported, err := o.client.SupportsExtension(ctx, ldap.PasswordModifyOID)
+		if err != nil {
+			return nil, nil, fmt.Errorf("ldap-connector: failed to verify RFC 3062 support: %w", err)
+		}
+		if !supported {
+			return nil, nil, fmt.Errorf(
+				"ldap-connector: password-mechanism %s: server does not advertise the RFC 3062 Password Modify extension (%s); "+
+					"set password-mechanism to %s to use direct LDAP Modify",
+				config.PasswordMechanismRFC3062, ldap.PasswordModifyOID, config.PasswordMechanismLDAPModify)
+		}
+	}
 
 	acc, err := getAccount(ctx, o.client, dn)
 	if err != nil {
 		return nil, nil, fmt.Errorf("ldap-connector: failed to get user: %w", err)
 	}
 
-	// These values are only if credentialOptions is NoPassword.
-	password := ""
-	// Delete password if credentialOptions is NoPassword.
-	change := ldap3.Change{
-		Operation: ldap3.DeleteAttribute,
-		Modification: ldap3.PartialAttribute{
-			Type: attrUserPassword,
-		},
-	}
-
-	// Generate or use decrypted password based on credentialOptions.
-	if credentialOptions.GetNoPassword() == nil {
-		password, err = crypto.GeneratePassword(ctx, credentialOptions)
-		if err != nil {
-			l.Error("baton-ldap: failed to generate password", zap.Error(err), zap.Any("dn", dn))
-			return nil, nil, err
-		}
-		change = ldap3.Change{
-			Operation: ldap3.ReplaceAttribute,
-			Modification: ldap3.PartialAttribute{
-				Type: attrUserPassword,
-				Vals: []string{password},
-			},
-		}
-	}
-
-	modifyRequest := &ldap3.ModifyRequest{
-		DN:      acc.DN,
-		Changes: []ldap3.Change{change},
-	}
-	err = o.client.LdapModify(ctx, modifyRequest)
+	password, err := crypto.GeneratePassword(ctx, credentialOptions)
 	if err != nil {
-		l.Error("baton-ldap: failed to set password", zap.Error(err), zap.Any("dn", dn))
+		l.Error("baton-ldap: failed to generate password", zap.Error(err), zap.String("dn", dn))
 		return nil, nil, err
 	}
-	ptd := plaintextPasswordData(password)
+	if password == "" {
+		return nil, nil, fmt.Errorf("ldap-connector: password rotation produced an empty password")
+	}
 
+	switch mechanism {
+	case config.PasswordMechanismRFC3062:
+		req := buildPasswordModifyRequest(acc.DN, password)
+		if _, err := o.client.PasswordModify(ctx, req); err != nil {
+			l.Warn("baton-ldap: rfc3062 password modify failed", zap.Error(err), zap.String("dn", acc.DN))
+			return nil, nil, err
+		}
+	case config.PasswordMechanismLDAPModify:
+		req := buildPasswordReplaceRequest(acc.DN, password)
+		// Strict so schema/permission rejections surface (LdapModify would
+		// mask them). The strict path logs only the DN, never the change list.
+		if err := o.client.LdapModifyStrict(ctx, req); err != nil {
+			l.Warn("baton-ldap: ldap-modify password replace failed", zap.Error(err), zap.String("dn", acc.DN))
+			return nil, nil, err
+		}
+	default:
+		// Rotation validates the mechanism before reaching here; this is a
+		// defensive guard so a new mechanism can never silently no-op.
+		return nil, nil, fmt.Errorf("ldap-connector: unsupported password mechanism %q", mechanism)
+	}
+
+	ptd := plaintextPasswordData(password)
 	return ptd, nil, nil
 }
 
@@ -782,12 +877,13 @@ func getAccount(ctx context.Context, client *ldap.Client, dn string) (*ldap.Entr
 	return userEntry, nil
 }
 
-func userBuilder(client *ldap.Client, userSearchDN *ldap3.DN, disableOperationalAttrs bool, statusAttributes config.UserStatusAttributes) *userResourceType {
+func userBuilder(client *ldap.Client, userSearchDN *ldap3.DN, disableOperationalAttrs bool, statusAttributes config.UserStatusAttributes, passwordMechanism string) *userResourceType {
 	return &userResourceType{
 		resourceType:            resourceTypeUser,
 		userSearchDN:            userSearchDN,
 		client:                  client,
 		disableOperationalAttrs: disableOperationalAttrs,
 		statusAttributes:        statusAttributes,
+		passwordMechanism:       passwordMechanism,
 	}
 }

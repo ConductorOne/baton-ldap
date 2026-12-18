@@ -526,3 +526,84 @@ func TestResolveCreateGroupObjectClass(t *testing.T) {
 		})
 	}
 }
+
+func TestNewPasswordMechanism(t *testing.T) {
+	tests := []struct {
+		name    string
+		yaml    string
+		want    string
+		wantErr string
+	}{
+		{
+			name: "unset defaults to rfc3062",
+			want: PasswordMechanismRFC3062,
+		},
+		{
+			name: "explicit rfc3062 is accepted",
+			yaml: "password-mechanism: rfc3062\n",
+			want: PasswordMechanismRFC3062,
+		},
+		{
+			name: "explicit ldap-modify is accepted",
+			yaml: "password-mechanism: ldap-modify\n",
+			want: PasswordMechanismLDAPModify,
+		},
+		{
+			name: "casing is normalized",
+			yaml: "password-mechanism: LDAP-MODIFY\n",
+			want: PasswordMechanismLDAPModify,
+		},
+		{
+			name: "surrounding whitespace is trimmed",
+			yaml: "password-mechanism: \"  rfc3062  \"\n",
+			want: PasswordMechanismRFC3062,
+		},
+		{
+			name:    "an unknown mechanism is rejected at startup",
+			yaml:    "password-mechanism: raw-modify\n",
+			wantErr: "password-mechanism",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := userStatusConfig(t, tc.yaml)
+			if tc.wantErr != "" {
+				require.Error(t, err)
+				require.Contains(t, err.Error(), tc.wantErr)
+				require.Contains(t, err.Error(), PasswordMechanismRFC3062)
+				require.Contains(t, err.Error(), PasswordMechanismLDAPModify)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.want, cfg.PasswordMechanism)
+		})
+	}
+}
+
+func TestEffectivePasswordMechanism(t *testing.T) {
+	require.Equal(t, PasswordMechanismRFC3062, (&Config{}).EffectivePasswordMechanism())
+	require.Equal(t, PasswordMechanismRFC3062, (*Config)(nil).EffectivePasswordMechanism())
+	require.Equal(t, PasswordMechanismLDAPModify, (&Config{PasswordMechanism: PasswordMechanismLDAPModify}).EffectivePasswordMechanism())
+}
+
+func TestNormalizePasswordMechanism(t *testing.T) {
+	for _, tc := range []struct {
+		raw     string
+		want    string
+		wantErr bool
+	}{
+		{"", PasswordMechanismRFC3062, false},
+		{" rfc3062 ", PasswordMechanismRFC3062, false},
+		{"LDAP-MODIFY", PasswordMechanismLDAPModify, false},
+		{"member", "", true},
+	} {
+		got, err := NormalizePasswordMechanism(tc.raw)
+		if tc.wantErr {
+			require.Error(t, err)
+			continue
+		}
+		require.NoError(t, err)
+		require.Equal(t, tc.want, got)
+	}
+}
