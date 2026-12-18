@@ -627,11 +627,23 @@ func (o *userResourceType) RotateCapabilityDetails(ctx context.Context) (*v2.Cre
 }
 
 // validateRFC3062Support turns the root DSE capability check into a gRPC
-// status error: a lookup failure is retryable (Unavailable), while a server
-// that does not advertise RFC 3062 is a configuration problem (FailedPrecondition).
+// status error: transient lookup failures are retryable (Unavailable), a bind
+// identity without read access is PermissionDenied, a canceled request stays
+// Canceled, and any other lookup failure is a configuration/precondition
+// problem (FailedPrecondition). A server that does not advertise RFC 3062 is
+// itself a configuration problem (FailedPrecondition).
 func validateRFC3062Support(supported bool, lookupErr error) error {
 	if lookupErr != nil {
-		return status.Errorf(codes.Unavailable, "ldap-connector: failed to verify RFC 3062 support: %v", lookupErr)
+		code := lookupErrToGRPC(lookupErr)
+		switch code {
+		case codes.Unavailable, codes.DeadlineExceeded:
+			code = codes.Unavailable
+		case codes.Canceled, codes.PermissionDenied:
+			// Preserve the distinct classification.
+		default:
+			code = codes.FailedPrecondition
+		}
+		return status.Errorf(code, "ldap-connector: failed to verify RFC 3062 support: %v", lookupErr)
 	}
 	if !supported {
 		return status.Errorf(

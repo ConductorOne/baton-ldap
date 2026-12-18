@@ -2,6 +2,7 @@ package connector
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/conductorone/baton-ldap/pkg/config"
@@ -166,10 +167,27 @@ func TestValidateRFC3062Support(t *testing.T) {
 	require.Contains(t, err.Error(), "does not advertise the RFC 3062")
 	require.Contains(t, err.Error(), config.MechanismLDAPModify)
 
-	err = validateRFC3062Support(false, context.DeadlineExceeded)
-	require.Error(t, err)
-	require.Equal(t, codes.Unavailable, status.Code(err))
-	require.Contains(t, err.Error(), "failed to verify RFC 3062 support")
+	cases := []struct {
+		name string
+		err  error
+		want codes.Code
+	}{
+		{"deadline exceeded", context.DeadlineExceeded, codes.Unavailable},
+		{"network error", ldap3.NewError(ldap3.ErrorNetwork, errors.New("connection reset")), codes.Unavailable},
+		{"ldap busy", ldap3.NewError(ldap3.LDAPResultBusy, errors.New("busy")), codes.Unavailable},
+		{"ldap unavailable", ldap3.NewError(ldap3.LDAPResultUnavailable, errors.New("unavailable")), codes.Unavailable},
+		{"insufficient access", ldap3.NewError(ldap3.LDAPResultInsufficientAccessRights, errors.New("denied")), codes.PermissionDenied},
+		{"context canceled", context.Canceled, codes.Canceled},
+		{"non-transient lookup error", errors.New("unexpected lookup failure"), codes.FailedPrecondition},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateRFC3062Support(false, tc.err)
+			require.Error(t, err)
+			require.Equal(t, tc.want, status.Code(err))
+			require.Contains(t, err.Error(), "failed to verify RFC 3062 support")
+		})
+	}
 }
 
 func TestPasswordMechanismDefaultIsRFC3062(t *testing.T) {
