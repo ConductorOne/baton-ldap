@@ -55,7 +55,7 @@ jobs:
       - name: Build baton-ldap
         run: go build ./cmd/baton-ldap
       - name: Grant/revoke
-        uses: ConductorOne/github-workflows/actions/sync-test@v2
+        uses: ConductorOne/github-workflows/actions/sync-test@v4
         with:
           connector: ./baton-ldap
           baton-entitlement: 'group:cn=testgroup00000,dc=example,dc=org:member'
@@ -66,7 +66,7 @@ jobs:
       # it removes nothing, so this step is the CI-side guard against a revoke that
       # reports success while the member stays.
       - name: Grant/revoke (groupOfNames)
-        uses: ConductorOne/github-workflows/actions/sync-test@v2
+        uses: ConductorOne/github-workflows/actions/sync-test@v4
         with:
           connector: ./baton-ldap
           baton-entitlement: 'group:cn=groupofnames00000,dc=example,dc=org:member'
