@@ -79,11 +79,41 @@ var (
 			"report this DN as a group member, so a real user's DN would hide that user's memberships in every group. Set it on every "+
 			"connector invocation, sync as well as actions, for as long as any group holds it; if it is removed or changed, those "+
 			"memberships each appear as a user grant for the placeholder DN."))
+
+	// Credential rotation has two mechanisms and no fallback between them: the
+	// chosen mechanism must be supported by the directory, and a failure is
+	// reported rather than retried through the other one. The default is the
+	// standard RFC 3062 Password Modify extended operation; ldap-modify is an
+	// explicit override for directories that do not implement it.
+	passwordMechanismField = field.StringField("password-mechanism",
+		field.WithDescription("How credential rotation changes a user's password. \"rfc3062\" (default) uses the RFC 3062 "+
+			"Password Modify extended operation; \"ldap-modify\" writes the configured password-attribute (default userPassword) with a strict LDAP Modify. "+
+			"Password rotation requires an ldaps:// connection. There is no fallback between the two mechanisms."),
+		field.WithDefaultValue(MechanismRFC3062))
+
+	passwordAttributeField = field.StringField("password-attribute",
+		field.WithDescription("The LDAP attribute that password-mechanism=ldap-modify replaces when rotating a password. "+
+			"Defaults to userPassword. Must be an LDAP attribute descriptor or numeric OID, optionally with ;option suffixes "+
+			"such as userPassword;binary. This setting is ignored by rfc3062, which resolves password storage server-side, "+
+			"and is not used for account creation."),
+		field.WithDefaultValue(DefaultPasswordAttribute))
 )
 
 const (
 	CreateGroupObjectClassGroupOfNames       = "groupOfNames"
 	CreateGroupObjectClassGroupOfUniqueNames = "groupOfUniqueNames"
+)
+
+// Password rotation mechanisms. rfc3062 uses the RFC 3062 Password Modify
+// extended operation; ldap-modify replaces userPassword with a direct LDAP
+// Modify. The two never fall back to each other.
+const (
+	MechanismRFC3062    = "rfc3062"
+	MechanismLDAPModify = "ldap-modify"
+
+	// DefaultPasswordAttribute is the LDAP attribute ldap-modify writes when no
+	// password-attribute is configured.
+	DefaultPasswordAttribute = "userPassword"
 )
 
 var ErrCreateGroupUnsupported = errors.New("create_group is not supported when group-member-attribute is memberUid")
@@ -134,6 +164,8 @@ var ConfigurationFields = []field.SchemaField{
 	groupMemberAttributeField,
 	createGroupObjectClassField,
 	createGroupPlaceholderMemberField,
+	passwordMechanismField,
+	passwordAttributeField,
 	filterField,
 }
 
@@ -260,6 +292,18 @@ func New(ctx context.Context, v *viper.Viper) (*Config, error) {
 	}
 	rv.CreateGroupObjectClass = createGroupObjectClass
 
+	passwordMechanism, err := NormalizePasswordMechanism(v.GetString(passwordMechanismField.FieldName))
+	if err != nil {
+		return nil, err
+	}
+	rv.PasswordMechanism = passwordMechanism
+
+	passwordAttribute, err := NormalizePasswordAttribute(v.GetString(passwordAttributeField.FieldName))
+	if err != nil {
+		return nil, err
+	}
+	rv.PasswordAttribute = passwordAttribute
+
 	if placeholderValue := strings.TrimSpace(v.GetString(createGroupPlaceholderMemberField.FieldName)); placeholderValue != "" {
 		placeholderDN, err := ldap.CanonicalizeDN(placeholderValue)
 		if err != nil {
@@ -275,8 +319,135 @@ func New(ctx context.Context, v *viper.Viper) (*Config, error) {
 
 	l.Info("baton-ldap: group membership attribute",
 		zap.String(groupMemberAttributeField.FieldName, rv.EffectiveGroupMemberAttribute()))
+	l.Info("baton-ldap: password mechanism",
+		zap.String(passwordMechanismField.FieldName, rv.PasswordMechanism))
+	l.Info("baton-ldap: ldap-modify password attribute",
+		zap.String(passwordAttributeField.FieldName, rv.PasswordAttribute))
 
 	return rv, nil
+}
+
+// NormalizePasswordMechanism validates a password-mechanism value and returns
+// its canonical form. An empty value selects the default, rfc3062. Matching is
+// case-insensitive and surrounding whitespace is trimmed, like the other
+// enumerated configuration fields; an unknown value is rejected rather than
+// silently defaulted, so a typo cannot choose a mechanism the operator did not
+// intend.
+func NormalizePasswordMechanism(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	switch {
+	case trimmed == "":
+		return MechanismRFC3062, nil
+	case strings.EqualFold(trimmed, MechanismRFC3062):
+		return MechanismRFC3062, nil
+	case strings.EqualFold(trimmed, MechanismLDAPModify):
+		return MechanismLDAPModify, nil
+	default:
+		return "", fmt.Errorf(
+			"%s: %q is not a supported password mechanism; expected %s or %s",
+			passwordMechanismField.FieldName, raw,
+			MechanismRFC3062, MechanismLDAPModify)
+	}
+}
+
+// NormalizePasswordAttribute validates a password-attribute value and returns
+// its canonical form. Surrounding whitespace is trimmed; an empty value selects
+// the default, userPassword. The value must be an LDAP attribute description
+// (RFC 4512): a descriptor or numeric OID, optionally followed by one or more
+// ;option suffixes such as ;binary. Spaces, control characters and malformed
+// names are rejected rather than passed through to a directory write.
+func NormalizePasswordAttribute(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return DefaultPasswordAttribute, nil
+	}
+	if err := validateLDAPAttributeDescription(trimmed); err != nil {
+		return "", fmt.Errorf(
+			"%s: %q is not a valid LDAP attribute description: %w",
+			passwordAttributeField.FieldName, raw, err)
+	}
+	return trimmed, nil
+}
+
+// validateLDAPAttributeDescription validates an RFC 4512 attribute
+// description: attrType *( SEMI option ), where attrType is a descriptor or a
+// numeric OID and each option is one or more keychars.
+func validateLDAPAttributeDescription(value string) error {
+	if value == "" {
+		return errors.New("must not be empty")
+	}
+	for _, r := range value {
+		if !isASCIILetter(r) && !isASCIIDigit(r) && r != '-' && r != '.' && r != ';' {
+			return fmt.Errorf("contains invalid character %q", r)
+		}
+	}
+	parts := strings.Split(value, ";")
+	base := parts[0]
+	if !isLDAPAttributeDescriptor(base) && !isLDAPNumericOID(base) {
+		return fmt.Errorf("%q is neither an attribute descriptor nor a numeric OID", base)
+	}
+	for _, option := range parts[1:] {
+		if option == "" {
+			return errors.New("empty option after ';'")
+		}
+		for _, r := range option {
+			if !isLDAPKeyChar(r) {
+				return fmt.Errorf("malformed option %q", option)
+			}
+		}
+	}
+	return nil
+}
+
+func isLDAPAttributeDescriptor(value string) bool {
+	if value == "" {
+		return false
+	}
+	for i, r := range value {
+		if i == 0 {
+			if !isASCIILetter(r) {
+				return false
+			}
+			continue
+		}
+		if !isLDAPKeyChar(r) {
+			return false
+		}
+	}
+	return true
+}
+
+func isASCIILetter(r rune) bool {
+	return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
+}
+
+func isASCIIDigit(r rune) bool {
+	return r >= '0' && r <= '9'
+}
+
+func isLDAPKeyChar(r rune) bool {
+	return isASCIILetter(r) || isASCIIDigit(r) || r == '-'
+}
+
+func isLDAPNumericOID(value string) bool {
+	parts := strings.Split(value, ".")
+	if len(parts) < 2 {
+		return false
+	}
+	for _, part := range parts {
+		if part == "" {
+			return false
+		}
+		for _, r := range part {
+			if !isASCIIDigit(r) {
+				return false
+			}
+		}
+		if len(part) > 1 && part[0] == '0' {
+			return false
+		}
+	}
+	return true
 }
 
 // normalizeGroupMemberAttribute reads the group-member-attribute field and
@@ -720,6 +891,14 @@ type Config struct {
 	CreateGroupObjectClass       string
 	CreateGroupPlaceholderMember *ldap3.DN
 
+	// PasswordMechanism selects how password rotation writes a password.
+	// Normalized to MechanismRFC3062 or MechanismLDAPModify.
+	PasswordMechanism string
+
+	// PasswordAttribute is the LDAP attribute ldap-modify writes during
+	// password rotation. Ignored by rfc3062 and unused by account creation.
+	PasswordAttribute string
+
 	UserStatusAttributes UserStatusAttributes
 }
 
@@ -732,4 +911,24 @@ func (c *Config) EffectiveGroupMemberAttribute() string {
 		return GroupMemberAttributeAuto
 	}
 	return c.GroupMemberAttribute
+}
+
+// EffectivePasswordMechanism returns the mechanism the connector acts on. A
+// Config built without the field (such as a test helper) keeps the rfc3062
+// default, matching the value config.New stores when the field is unset.
+func (c *Config) EffectivePasswordMechanism() string {
+	if c == nil || c.PasswordMechanism == "" {
+		return MechanismRFC3062
+	}
+	return c.PasswordMechanism
+}
+
+// EffectivePasswordAttribute returns the attribute ldap-modify writes. A Config
+// built without the field keeps the userPassword default, matching the value
+// config.New stores when the field is unset.
+func (c *Config) EffectivePasswordAttribute() string {
+	if c == nil || c.PasswordAttribute == "" {
+		return DefaultPasswordAttribute
+	}
+	return c.PasswordAttribute
 }

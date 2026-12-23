@@ -343,7 +343,7 @@ func TestUpdateProfile(t *testing.T) {
 	l, err := createConnector(ctx, t, "")
 	require.NoError(t, err)
 
-	ub := userBuilder(l.client, l.config.UserSearchDN, l.config.DisableOperationalAttrs, l.config.UserStatusAttributes)
+	ub := userBuilder(l.client, l.config.UserSearchDN, l.config.DisableOperationalAttrs, l.config.UserStatusAttributes, l.config.EffectivePasswordMechanism(), l.config.EffectivePasswordAttribute())
 
 	const userDN = "cn=user01,ou=users,dc=example,dc=org"
 
