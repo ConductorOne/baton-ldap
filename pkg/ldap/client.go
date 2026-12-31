@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -46,6 +47,24 @@ type Client struct {
 	pool                 clientPool
 	filter               string
 	escapeDNHashAndSpace bool
+	// serverURL is the address NewClient was given. It is stored so callers can
+	// check the transport security of the configured connection (password
+	// operations require ldaps://) without exposing credentials.
+	serverURL *url.URL
+}
+
+// PasswordModifyOID is the supportedExtension OID for the RFC 3062 Password
+// Modify extended operation.
+const PasswordModifyOID = "1.3.6.1.4.1.4203.1.11.1"
+
+// IsTLS reports whether the client connects over LDAPS. It is false for a
+// plain ldap:// URL and for a zero-value Client, so credential operations that
+// require a secure transport fail closed.
+func (c *Client) IsTLS() bool {
+	if c == nil || c.serverURL == nil {
+		return false
+	}
+	return strings.EqualFold(c.serverURL.Scheme, "ldaps")
 }
 
 type ClientOption func(*Client)
@@ -468,7 +487,7 @@ func (c *Client) wireDelRequest(req *ldap.DelRequest) *ldap.DelRequest {
 func (c *Client) LdapAdd(ctx context.Context, addRequest *ldap.AddRequest) error {
 	l := ctxzap.Extract(ctx)
 
-	l.Debug("adding ldap entry", zap.String("DN", addRequest.DN), zap.Any("attributes", addRequest.Attributes))
+	l.Debug("adding ldap entry", zap.String("DN", addRequest.DN), zap.Int("attribute_count", len(addRequest.Attributes)))
 
 	err := c.getConnection(ctx, true, func(client *ldapConn) error {
 		return client.conn.Add(c.wireAddRequest(addRequest))
@@ -669,6 +688,92 @@ func searchOnConnection(client *ldapConn, dn string, attrNames []string) (*ldap.
 	return resp.Entries[0], nil
 }
 
+// PasswordModify performs the RFC 3062 Password Modify extended operation on a
+// pooled connection. Result handling is strict: unlike LdapModify, no LDAP
+// result code is treated as success here. The request and its passwords are
+// never logged; only the non-secret target identity is.
+func (c *Client) PasswordModify(ctx context.Context, req *ldap.PasswordModifyRequest) (*ldap.PasswordModifyResult, error) {
+	l := ctxzap.Extract(ctx)
+
+	if req == nil {
+		return nil, fmt.Errorf("baton-ldap: nil password modify request")
+	}
+
+	l.Debug("performing ldap password modify", zap.String("user_identity", req.UserIdentity))
+
+	var result *ldap.PasswordModifyResult
+	err := c.getConnection(ctx, false, func(client *ldapConn) error {
+		request := req
+		if c.escapeDNHashAndSpace {
+			escaped := *req
+			escaped.UserIdentity = c.wireDN(req.UserIdentity)
+			request = &escaped
+		}
+		res, err := client.conn.PasswordModify(request)
+		if err != nil {
+			return err
+		}
+		result = res
+		return nil
+	})
+	if err != nil {
+		l.Debug("baton-ldap: client failed to modify password", zap.String("user_identity", req.UserIdentity), zap.Error(err))
+		return nil, err
+	}
+
+	return result, nil
+}
+
+// SupportsExtension reports whether the server's root DSE advertises oid in
+// its supportedExtension attribute. The root DSE is read on a pooled
+// connection with the connector-wide search filter deliberately not applied.
+// A root DSE with no entries is treated as not advertising the extension.
+func (c *Client) SupportsExtension(ctx context.Context, oid string) (bool, error) {
+	l := ctxzap.Extract(ctx)
+
+	var supported bool
+	err := c.getConnection(ctx, false, func(client *ldapConn) error {
+		resp, err := client.conn.Search(&ldap.SearchRequest{
+			BaseDN:       "",
+			Scope:        ldap.ScopeBaseObject,
+			DerefAliases: ldap.NeverDerefAliases,
+			Filter:       "(objectClass=*)",
+			Attributes:   []string{"supportedExtension"},
+			SizeLimit:    1,
+		})
+		if err != nil {
+			return err
+		}
+		if len(resp.Entries) == 0 {
+			supported = false
+			return nil
+		}
+		supported = entryAdvertisesExtension(resp.Entries[0], oid)
+		return nil
+	})
+	if err != nil {
+		l.Debug("baton-ldap: failed to read root DSE supportedExtension", zap.Error(err))
+		return false, err
+	}
+
+	return supported, nil
+}
+
+// entryAdvertisesExtension reports whether entry's supportedExtension values
+// name oid. Attribute name matching is case-insensitive (LDAP attribute names
+// are) and values are trimmed.
+func entryAdvertisesExtension(entry *ldap.Entry, oid string) bool {
+	if entry == nil {
+		return false
+	}
+	for _, value := range entry.GetEqualFoldAttributeValues("supportedExtension") {
+		if strings.EqualFold(strings.TrimSpace(value), oid) {
+			return true
+		}
+	}
+	return false
+}
+
 func (c *Client) LdapDelete(ctx context.Context, deleteRequest *ldap.DelRequest) error {
 	l := ctxzap.Extract(ctx)
 
@@ -720,7 +825,12 @@ func getConnection(ctx context.Context, serverUrl string, password string, userD
 }
 
 func NewClient(ctx context.Context, serverUrl string, password string, userDN string, insecureSkipVerify bool, filter string, opts ...ClientOption) (*Client, error) {
-	_, err := getConnection(ctx, serverUrl, password, userDN, insecureSkipVerify)
+	parsedURL, err := url.Parse(serverUrl)
+	if err != nil {
+		return nil, fmt.Errorf("baton-ldap: invalid server URL: %w", err)
+	}
+
+	_, err = getConnection(ctx, serverUrl, password, userDN, insecureSkipVerify)
 	if err != nil {
 		return nil, err
 	}
@@ -750,8 +860,9 @@ func NewClient(ctx context.Context, serverUrl string, password string, userDN st
 	}
 
 	client := &Client{
-		pool:   pool,
-		filter: filter,
+		pool:      pool,
+		filter:    filter,
+		serverURL: parsedURL,
 	}
 	for _, opt := range opts {
 		opt(client)

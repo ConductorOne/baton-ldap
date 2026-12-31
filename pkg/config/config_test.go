@@ -526,3 +526,195 @@ func TestResolveCreateGroupObjectClass(t *testing.T) {
 		})
 	}
 }
+
+func TestNewPasswordMechanism(t *testing.T) {
+	tests := []struct {
+		name    string
+		yaml    string
+		want    string
+		wantErr string
+	}{
+		{
+			name: "unset defaults to rfc3062",
+			want: MechanismRFC3062,
+		},
+		{
+			name: "explicit rfc3062 is accepted",
+			yaml: "password-mechanism: rfc3062\n",
+			want: MechanismRFC3062,
+		},
+		{
+			name: "explicit ldap-modify is accepted",
+			yaml: "password-mechanism: ldap-modify\n",
+			want: MechanismLDAPModify,
+		},
+		{
+			name: "casing is normalized",
+			yaml: "password-mechanism: LDAP-MODIFY\n",
+			want: MechanismLDAPModify,
+		},
+		{
+			name: "surrounding whitespace is trimmed",
+			yaml: "password-mechanism: \"  rfc3062  \"\n",
+			want: MechanismRFC3062,
+		},
+		{
+			name:    "an unknown mechanism is rejected at startup",
+			yaml:    "password-mechanism: raw-modify\n",
+			wantErr: "password-mechanism",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := userStatusConfig(t, tc.yaml)
+			if tc.wantErr != "" {
+				require.Error(t, err)
+				require.Contains(t, err.Error(), tc.wantErr)
+				require.Contains(t, err.Error(), MechanismRFC3062)
+				require.Contains(t, err.Error(), MechanismLDAPModify)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.want, cfg.PasswordMechanism)
+		})
+	}
+}
+
+func TestEffectivePasswordMechanism(t *testing.T) {
+	require.Equal(t, MechanismRFC3062, (&Config{}).EffectivePasswordMechanism())
+	require.Equal(t, MechanismRFC3062, (*Config)(nil).EffectivePasswordMechanism())
+	require.Equal(t, MechanismLDAPModify, (&Config{PasswordMechanism: MechanismLDAPModify}).EffectivePasswordMechanism())
+}
+
+func TestNormalizePasswordMechanism(t *testing.T) {
+	for _, tc := range []struct {
+		raw     string
+		want    string
+		wantErr bool
+	}{
+		{"", MechanismRFC3062, false},
+		{" rfc3062 ", MechanismRFC3062, false},
+		{"LDAP-MODIFY", MechanismLDAPModify, false},
+		{"member", "", true},
+	} {
+		got, err := NormalizePasswordMechanism(tc.raw)
+		if tc.wantErr {
+			require.Error(t, err)
+			continue
+		}
+		require.NoError(t, err)
+		require.Equal(t, tc.want, got)
+	}
+}
+
+func TestNewPasswordAttribute(t *testing.T) {
+	tests := []struct {
+		name    string
+		yaml    string
+		want    string
+		wantErr string
+	}{
+		{
+			name: "unset defaults to userPassword",
+			want: DefaultPasswordAttribute,
+		},
+		{
+			name: "explicit empty defaults to userPassword",
+			yaml: "password-attribute: \"\"\n",
+			want: DefaultPasswordAttribute,
+		},
+		{
+			name: "custom descriptor is accepted",
+			yaml: "password-attribute: customPassword\n",
+			want: "customPassword",
+		},
+		{
+			name: "surrounding whitespace is trimmed",
+			yaml: "password-attribute: \"  customPassword  \"\n",
+			want: "customPassword",
+		},
+		{
+			name: "binary option is accepted",
+			yaml: "password-attribute: userPassword;binary\n",
+			want: "userPassword;binary",
+		},
+		{
+			name: "multiple options are accepted",
+			yaml: "password-attribute: customPassword;binary;lang-en\n",
+			want: "customPassword;binary;lang-en",
+		},
+		{
+			name: "numeric OID is accepted",
+			yaml: "password-attribute: 2.5.4.35\n",
+			want: "2.5.4.35",
+		},
+		{
+			name: "numeric OID with option is accepted",
+			yaml: "password-attribute: 2.5.4.35;binary\n",
+			want: "2.5.4.35;binary",
+		},
+		{
+			name:    "spaces are rejected",
+			yaml:    "password-attribute: \"user Password\"\n",
+			wantErr: "user Password",
+		},
+		{
+			name:    "empty option is rejected",
+			yaml:    "password-attribute: userPassword;\n",
+			wantErr: "userPassword;",
+		},
+		{
+			name:    "empty option segment is rejected",
+			yaml:    "password-attribute: userPassword;;binary\n",
+			wantErr: "userPassword;;binary",
+		},
+		{
+			name:    "malformed descriptor is rejected",
+			yaml:    "password-attribute: 1password\n",
+			wantErr: "1password",
+		},
+		{
+			name:    "leading zero numeric OID is rejected",
+			yaml:    "password-attribute: 1.02.3\n",
+			wantErr: "1.02.3",
+		},
+		{
+			name:    "non-ASCII name is rejected",
+			yaml:    "password-attribute: \"userPässword\"\n",
+			wantErr: "userPässword",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := userStatusConfig(t, tc.yaml)
+			if tc.wantErr != "" {
+				require.Error(t, err)
+				require.Contains(t, err.Error(), "password-attribute")
+				require.Contains(t, err.Error(), tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.want, cfg.PasswordAttribute)
+		})
+	}
+}
+
+func TestEffectivePasswordAttribute(t *testing.T) {
+	require.Equal(t, DefaultPasswordAttribute, (&Config{}).EffectivePasswordAttribute())
+	require.Equal(t, DefaultPasswordAttribute, (*Config)(nil).EffectivePasswordAttribute())
+	require.Equal(t, "customPassword", (&Config{PasswordAttribute: "customPassword"}).EffectivePasswordAttribute())
+}
+
+func TestNormalizePasswordAttributeRejectsWhitespaceOnlyAsDefault(t *testing.T) {
+	got, err := NormalizePasswordAttribute("   ")
+	require.NoError(t, err)
+	require.Equal(t, DefaultPasswordAttribute, got)
+}
+
+func TestNormalizePasswordAttributeRejectsControlCharacter(t *testing.T) {
+	_, err := NormalizePasswordAttribute("userPassword\x01")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "password-attribute")
+}
